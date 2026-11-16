@@ -640,6 +640,37 @@ pub fn init_db() -> Result<(), crate::error::AppError> {
         tx.commit()?;
     }
 
+    // v19: remember when each file was linked to an episode, for the
+    // "Recently Matched" library sort and the "New files" tag. Triggers fill it
+    // in, so every code path that links files (scanner, Inbox, manual linking,
+    // Locate) is covered without changing each of them. Rows linked before this
+    // migration keep NULL.
+    if user_version < 19 {
+        let tx = conn.transaction()?;
+        let has_column: bool = tx
+            .prepare("SELECT 1 FROM pragma_table_info('Local_Files') WHERE name = 'linked_at'")?
+            .exists([])?;
+        if !has_column {
+            tx.execute("ALTER TABLE Local_Files ADD COLUMN linked_at INTEGER", ())?;
+        }
+        tx.execute_batch(
+            "CREATE TRIGGER IF NOT EXISTS trg_local_files_linked_insert
+                 AFTER INSERT ON Local_Files
+             BEGIN
+                 UPDATE Local_Files SET linked_at = strftime('%s', 'now') WHERE id = NEW.id;
+             END;
+             CREATE TRIGGER IF NOT EXISTS trg_local_files_linked_update
+                 AFTER UPDATE OF file_path, episode_id ON Local_Files
+                 WHEN NEW.file_path IS NOT OLD.file_path OR NEW.episode_id IS NOT OLD.episode_id
+             BEGIN
+                 UPDATE Local_Files SET linked_at = strftime('%s', 'now') WHERE id = NEW.id;
+             END;
+             CREATE INDEX IF NOT EXISTS idx_local_files_linked_at ON Local_Files(linked_at);",
+        )?;
+        tx.execute("PRAGMA user_version = 19", ())?;
+        tx.commit()?;
+    }
+
     Ok(())
 }
 

@@ -20,7 +20,6 @@ import { Toaster } from "sonner";
 import { Modal } from "./components/ui/Modal";
 import { ProcessingModal } from "./components/ui/ProcessingModal";
 import { OptimizationModal } from "./components/ui/OptimizationModal";
-import { useAsyncInvoke } from "./hooks/useAsyncInvoke";
 import { logger } from "./utils/logger";
 import { Icon } from "./components/ui/Icon";
 
@@ -44,7 +43,6 @@ function App() {
   const [currentView, setCurrentView] = useState<View>("dashboard");
   const [selectedMediaId, setSelectedMediaId] = useState<number | null>(null);
   const [selectedSeasonNum, setSelectedSeasonNum] = useState<number | undefined>(undefined);
-  const asyncInvoke = useAsyncInvoke();
 
   // Settings Navigation Guard
   const [isSettingsDirty, setIsSettingsDirty] = useState(false);
@@ -115,25 +113,16 @@ function App() {
     if (localStorage.getItem('restore_success') === 'true') {
         localStorage.removeItem('restore_success');
 
-        // Fetch fresh stats to show in the toast
-        import("@tauri-apps/api/core").then(({ invoke }) => {
-            Promise.all([
-                asyncInvoke("get_library_data"),
-                invoke("get_media_history_count")
-            ]).then(([library, historyCount]: [any, any]) => {
-                const totalShows = library?.tv_shows?.length || 0;
-                const totalMovies = library?.movies?.length || 0;
-                const totalItems = totalShows + totalMovies;
-                const hCount = typeof historyCount === 'number' ? historyCount : 0;
-
-                toast.success(`Library Restored! ${totalItems} shows and ${hCount} history entries recovered.`, { duration: 5000 });
-                setRefreshTrigger(prev => prev + 1);
-            }).catch(e => {
-                console.error("Failed to fetch restored stats:", e);
-                toast.success("Library Restored Successfully!");
-                setRefreshTrigger(prev => prev + 1);
-            });
-        }).catch(e => console.error("Failed to import invoke:", e));
+        // Count what was restored for the confirmation message.
+        import("@tauri-apps/api/core").then(({ invoke }) =>
+            invoke<string[]>("get_library_tmdb_keys")
+        ).then((keys) => {
+            const count = Array.isArray(keys) ? keys.length : 0;
+            toast.success(`Library restored: ${count} ${count === 1 ? "title" : "titles"} recovered.`, { duration: 5000 });
+        }).catch(e => {
+            logger.error("Failed to count restored titles", e);
+            toast.success("Library restored.");
+        }).finally(() => setRefreshTrigger(prev => prev + 1));
     }
 
     return () => {

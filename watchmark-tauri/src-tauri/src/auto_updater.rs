@@ -483,3 +483,80 @@ pub async fn retry_failed_image_syncs(app: &AppHandle) {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Manual season refresh
+// ---------------------------------------------------------------------------
+
+/// Re-fetches one season of a tracked show from TMDB and writes TMDB's current
+/// values for every episode: new episodes are added, existing ones get the
+/// latest title, overview, runtime, still and air date. Air dates the user
+/// edited by hand (`is_air_date_manual`) are kept. Watch status, resume
+/// positions and file links are never touched. Returns the number of episodes
+/// written.
+pub async fn refresh_season(media_id: i32, season_num: u32) -> Result<usize, AppError> {
+    let (tmdb_id, media_type): (String, String) = {
+        let conn = get_readonly_connection()?;
+        conn.query_row(
+            "SELECT tmdb_id, \"type\" FROM Media WHERE id = ?",
+            params![media_id],
+            |row| Ok((row.get::<_, Option<String>>(0)?.unwrap_or_default(), row.get::<_, Option<String>>(1)?.unwrap_or_default())),
+        )
+        .map_err(|_| AppError::Custom("This show is no longer in your library.".to_string()))?
+    };
+    if media_type != "TV" {
+        return Err(AppError::Custom("Only TV shows have seasons to refresh.".to_string()));
+    }
+    if tmdb_id.trim().is_empty() {
+        return Err(AppError::Custom("This show isn't linked to TMDB.".to_string()));
+    }
+
+    let api_key = load_settings().map(|s| s.tmdb_api_key).unwrap_or_default();
+    if api_key.trim().is_empty() {
+        return Err(AppError::Custom("Missing TMDB API Key.".to_string()));
+    }
+
+    let episodes = get_tv_season_episodes(&api_key, &tmdb_id, season_num).await?;
+    if episodes.is_empty() {
+        return Ok(0);
+    }
+
+    let mut conn = get_db_connection()?;
+    let tx = conn.transaction()?;
+    let mut written = 0usize;
+    {
+        let mut stmt = tx.prepare(
+            "INSERT INTO Episodes (media_id, season_num, ep_num, \"title\", runtime, still_path, overview, air_date, is_exact_date)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(media_id, season_num, ep_num) DO UPDATE SET
+                 \"title\" = excluded.title,
+                 overview = excluded.overview,
+                 runtime = CASE WHEN excluded.runtime > 0 THEN excluded.runtime ELSE runtime END,
+                 still_path = CASE WHEN excluded.still_path != '' THEN excluded.still_path ELSE still_path END,
+                 air_date = CASE WHEN is_air_date_manual = 1 OR excluded.air_date = '' THEN air_date ELSE excluded.air_date END,
+                 is_exact_date = CASE WHEN is_air_date_manual = 1 OR excluded.air_date = '' THEN is_exact_date ELSE excluded.is_exact_date END",
+        )?;
+        for ep in &episodes {
+            let episode_number = ep["ep_num"].as_u64().unwrap_or(0) as u32;
+            if episode_number == 0 && season_num != 0 {
+                continue;
+            }
+            let air_date = ep["air_date"].as_str().unwrap_or("");
+            stmt.execute(params![
+                media_id,
+                ep["season_num"].as_u64().unwrap_or(season_num as u64) as u32,
+                episode_number,
+                ep["title"].as_str().unwrap_or("Unknown Title"),
+                ep["runtime"].as_i64().unwrap_or(0) as i32,
+                ep["still_path"].as_str().unwrap_or(""),
+                ep["overview"].as_str().unwrap_or(""),
+                air_date,
+                ep["is_exact_date"].as_bool().unwrap_or(!air_date.is_empty()),
+            ])?;
+            written += 1;
+        }
+    }
+    tx.commit()?;
+    tracing::info!(action = "season_refreshed", media_id, season = season_num, episodes = written, "[TMDB] 🔄 Season refreshed from TMDB");
+    Ok(written)
+}

@@ -799,6 +799,8 @@ fn main() {
             commands::dismiss_new_season_alert,
             commands::trigger_auto_sync,
             commands::check_connectivity,
+            commands::sync_season,
+            commands::get_library_tmdb_keys,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

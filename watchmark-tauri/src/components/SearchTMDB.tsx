@@ -48,11 +48,10 @@ export default function SearchTMDB({ initialQuery, onMediaSelect: _onMediaSelect
   useEffect(() => {
     async function fetchTrackedIds() {
         try {
-            const data: any[] = await invoke("get_library_data_db", { sortBy: "Recently Added", filter: "All" });
-            const ids = new Set(data.map(m => `${m.type}-${m.tmdb_id}`));
-            setTrackedIds(ids);
+            const keys = await invoke<string[]>("get_library_tmdb_keys");
+            setTrackedIds(new Set(keys));
         } catch (e) {
-            console.error("Failed to fetch library for tracked IDs", e);
+            logger.error("Failed to load library titles for the In Library badges", e);
         }
     }
     fetchTrackedIds();

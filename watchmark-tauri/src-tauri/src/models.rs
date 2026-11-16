@@ -194,6 +194,11 @@ pub struct Media {
     /// `NEW_SEASON_WINDOW_DAYS` days, if any. Drives the "New Season" badge.
     #[serde(default)]
     pub new_season: Option<u32>,
+    /// Unix time a local file was most recently linked to one of this title's
+    /// episodes (scan, Inbox match, manual link or Locate). `None` for files
+    /// linked before schema v19.
+    #[serde(default)]
+    pub last_linked_at: Option<i64>,
 }
 
 #[allow(dead_code)]

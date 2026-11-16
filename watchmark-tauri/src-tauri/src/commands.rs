@@ -2416,6 +2416,7 @@ pub async fn get_dashboard_data(
                 seasons: Vec::new(),
                 episodes: Vec::new(),
                 new_season: new_seasons.get(&row.get::<_, i32>(0)?).copied(),
+                last_linked_at: None,
             })
         }) {
             for m in rows.flatten() {
@@ -2540,7 +2541,9 @@ pub async fn get_library_data(
                        (SELECT MAX(timestamp) FROM History h JOIN Episodes e ON h.episode_id = e.id WHERE e.media_id = m.id) as last_watched,
                        (SELECT MIN(air_date) FROM Episodes WHERE media_id = m.id AND air_date IS NOT NULL AND air_date != '') as min_year,
                        (SELECT MAX(air_date) FROM Episodes WHERE media_id = m.id AND air_date IS NOT NULL AND air_date != '') as max_year,
-                       (SELECT COUNT(*) FROM Episodes WHERE media_id = m.id AND season_num > 0 AND (air_date IS NULL OR air_date = '' OR air_date <= date('now'))) as total_available
+                       (SELECT COUNT(*) FROM Episodes WHERE media_id = m.id AND season_num > 0 AND (air_date IS NULL OR air_date = '' OR air_date <= date('now'))) as total_available,
+                       (SELECT MAX(lf.linked_at) FROM Local_Files lf JOIN Episodes e ON lf.episode_id = e.id WHERE e.media_id = m.id) as last_linked_at,
+                       (SELECT MAX(lf.id) FROM Local_Files lf JOIN Episodes e ON lf.episode_id = e.id WHERE e.media_id = m.id) as last_link_id
                 FROM Media m
             ".to_string();
 
@@ -2567,6 +2570,9 @@ pub async fn get_library_data(
                 "My Top Rated" => " ORDER BY m.user_rating DESC NULLS LAST, m.title ASC",
                 "Sort by Last Watched" => " ORDER BY last_watched DESC NULLS LAST, m.id DESC",
                 "Sort by TMDB Rating" => " ORDER BY m.vote_average DESC NULLS LAST, m.title ASC",
+                // Newest file links first; links from before schema v19 have no
+                // time and fall back to insertion order.
+                "Recently Matched" => " ORDER BY last_linked_at DESC NULLS LAST, last_link_id DESC NULLS LAST, m.id DESC",
                 _ => " ORDER BY m.id DESC",
             };
 
@@ -2655,6 +2661,7 @@ pub async fn get_library_data(
                     seasons: Vec::new(),
                     episodes: Vec::new(),
                     new_season: new_seasons.get(&row.get::<_, i32>(0)?).copied(),
+                    last_linked_at: row.get::<_, Option<i64>>(23)?,
                 });
             }
 
@@ -4642,4 +4649,39 @@ pub async fn check_connectivity(
     let report = crate::network::check_connectivity().await;
     crate::auto_updater::publish_connectivity(&app, &report);
     Ok(report)
+}
+
+/// "Refresh data" on a show page: re-fetches one season from TMDB.
+#[tauri::command]
+#[tracing::instrument(level = "debug", skip(state))]
+pub async fn sync_season(
+    media_id: i32,
+    season_num: u32,
+    state: tauri::State<'_, AppState>,
+) -> Result<usize, AppError> {
+    let written = crate::auto_updater::refresh_season(media_id, season_num).await?;
+    if let Ok(mut cache) = state.stats_cache.write() {
+        *cache = None;
+    }
+    Ok(written)
+}
+
+/// `"{type}-{tmdb_id}"` for every title in the library (e.g. `"TV-1399"`), so
+/// search results can show which ones are already tracked.
+#[tauri::command]
+#[tracing::instrument(level = "debug")]
+pub async fn get_library_tmdb_keys() -> Result<Vec<String>, AppError> {
+    tokio::task::spawn_blocking(|| -> Result<Vec<String>, AppError> {
+        let conn = crate::db::get_readonly_connection()?;
+        let mut stmt = conn.prepare(
+            "SELECT \"type\" || '-' || tmdb_id FROM Media WHERE tmdb_id IS NOT NULL AND tmdb_id != ''",
+        )?;
+        let keys = stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .filter_map(Result::ok)
+            .collect();
+        Ok(keys)
+    })
+    .await
+    .unwrap_or_else(|_| Err(AppError::Custom("Library lookup panicked".to_string())))
 }
