@@ -27,6 +27,7 @@ async fn test_one_piece_staggering_simulator() {
         failed_image_syncs: Arc::new(RwLock::new(std::collections::HashSet::new())),
         is_scan_cancelled: Arc::new(AtomicBool::new(false)),
         is_scan_paused: Arc::new(AtomicBool::new(false)),
+        live_playback_time: std::sync::Arc::new(std::sync::RwLock::new(0.0)),
     };
 
     let start_time = std::time::Instant::now();

@@ -32,6 +32,7 @@ mod tests_feature_25_4 {
             )),
             is_scan_cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             is_scan_paused: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            live_playback_time: std::sync::Arc::new(std::sync::RwLock::new(0.0)),
         };
 
         // Simulate that a maintenance mode is already active

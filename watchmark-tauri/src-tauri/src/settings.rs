@@ -11,7 +11,12 @@ use std::fs;
 use crate::db::get_app_data_dir;
 use crate::models::Settings;
 
+// Test builds use a separate credential so they can never read or overwrite
+// the user's real TMDB key in Windows Credential Manager.
+#[cfg(not(test))]
 const KEYRING_SERVICE: &str = "WatchMark";
+#[cfg(test)]
+const KEYRING_SERVICE: &str = "WatchMark-Test";
 const KEYRING_USER: &str = "TMDB_API_KEY";
 
 fn get_keyring_entry() -> Result<Entry, String> {

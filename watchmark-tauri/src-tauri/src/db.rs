@@ -13,6 +13,14 @@ use directories::ProjectDirs;
 static DB_CONNECTION: OnceLock<Mutex<Connection>> = OnceLock::new();
 
 pub fn get_app_data_dir() -> PathBuf {
+    // Test builds must never touch the user's real data: some tests delete and
+    // recreate this folder. Each test process gets its own temporary folder.
+    #[cfg(test)]
+    {
+        return std::env::temp_dir().join(format!("watchmark-test-{}", std::process::id()));
+    }
+
+    #[allow(unreachable_code)]
     if let Some(proj_dirs) = ProjectDirs::from("com", "WatchMark", "WatchMark") {
         proj_dirs.data_local_dir().to_path_buf()
     } else {

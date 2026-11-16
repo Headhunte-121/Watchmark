@@ -36,7 +36,7 @@ mod tests_feature_3_3 {
     #[tokio::test]
     async fn test_same_name_collision_scream() {
         if let Some(key) = get_api_key() {
-            let results = search_media(&key, "Scream", 1).await.unwrap();
+            let results = search_media(&key, "Scream", None, 1).await.unwrap();
             let mut found_movie = false;
             let mut found_tv = false;
 
@@ -62,7 +62,7 @@ mod tests_feature_3_3 {
     #[tokio::test]
     async fn test_actor_name_search_brad_pitt() {
         if let Some(key) = get_api_key() {
-            let results = search_media(&key, "Brad Pitt", 1).await.unwrap();
+            let results = search_media(&key, "Brad Pitt", None, 1).await.unwrap();
             // We should get a list of movies/shows Brad Pitt is known for
             // rather than failing or returning empty.
             assert!(
@@ -87,7 +87,7 @@ mod tests_feature_3_3 {
     #[tokio::test]
     async fn test_collection_result_filtered() {
         if let Some(key) = get_api_key() {
-            let results = search_media(&key, "Star Wars Collection", 1).await.unwrap();
+            let results = search_media(&key, "Star Wars Collection", None, 1).await.unwrap();
 
             // Collections should be filtered out. The results might still contain movies
             // with "Star Wars" or "Collection" in the title, but no raw TMDB collection types.
@@ -108,10 +108,10 @@ mod tests_feature_3_3 {
     async fn test_emoji_and_reserved_chars() {
         if let Some(key) = get_api_key() {
             // "🎥 Movie" tests emojis. "Batman & Robin" tests reserved chars.
-            let res_emoji = search_media(&key, "🎥 Movie", 1).await;
+            let res_emoji = search_media(&key, "🎥 Movie", None, 1).await;
             assert!(res_emoji.is_ok(), "Emoji search should not panic");
 
-            let res_ampersand = search_media(&key, "Batman & Robin", 1).await.unwrap();
+            let res_ampersand = search_media(&key, "Batman & Robin", None, 1).await.unwrap();
             let mut found = false;
             for r in res_ampersand {
                 let title = r["title"].as_str().unwrap_or("");

@@ -29,6 +29,7 @@ async fn test_feature_3_2_api_key_sanitization() {
         failed_image_syncs: Arc::new(RwLock::new(std::collections::HashSet::new())),
         is_scan_cancelled: Arc::new(AtomicBool::new(false)),
         is_scan_paused: Arc::new(AtomicBool::new(false)),
+        live_playback_time: std::sync::Arc::new(std::sync::RwLock::new(0.0)),
     };
 
     // Note: since validate_tmdb_key requires State, which requires tauri runtime injection,
