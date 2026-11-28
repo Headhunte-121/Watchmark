@@ -38,7 +38,7 @@ The project was also a way to learn desktop application engineering end to end: 
 | :--- | :--- |
 | **Status** | Active student project. Latest release: [v1.2.1](https://github.com/Headhunte-121/Watchmark/releases/latest); 1.2.2 in progress |
 | **Platform** | Windows 10 / 11 (the only platform tested) |
-| **Size** | About 11,000 lines of Rust, 8,000 lines of TypeScript, 49 backend commands, 18 schema migrations |
+| **Scope** | 49 backend commands, 18 schema migrations |
 | **License** | MIT |
 
 ---
