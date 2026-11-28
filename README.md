@@ -10,11 +10,19 @@
 [![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**A local-first desktop watch tracker for people who play their own video files in VLC.**
+**A local-first desktop watch tracker for people who play their own video files in VLC: it remembers where you stopped, marks episodes watched and keeps a diary of everything you've seen, with no server and no account.**
 
-[Features](#features) • [Getting started](#getting-started) • [Architecture](#architecture) • [How it was built](#how-it-was-built) • [Limitations](#known-limitations) • [Documentation](docs/README.md)
+Student project by **Nikhil Gavel** · Windows · Rust + Tauri + React · 537 commits, March–November 2026
+
+[Features](#features) • [Getting started](#getting-started) • [Architecture](#architecture) • [Measured results](#measured-results) • [How it was built](#how-it-was-built) • [Limitations](#known-limitations) • [Documentation](docs/README.md)
 
 </div>
+
+| | |
+| :--- | :--- |
+| **Download (Windows)** | [Latest release](https://github.com/Headhunte-121/Watchmark/releases/latest): installer (4.6 MB), MSI, or standalone `WatchMark.exe` (16.6 MB) |
+| **What's changed** | [CHANGELOG.md](CHANGELOG.md) |
+| **How it's built** | [docs/README.md](docs/README.md): features, system design, database schema, development process, testing |
 
 ---
 
@@ -28,20 +36,23 @@ The project was also a way to learn desktop application engineering end to end: 
 
 | | |
 | :--- | :--- |
-| **Status** | Active student project. Latest release: [v1.2.1](https://github.com/Headhunte-121/Watchmark/releases/latest) |
+| **Status** | Active student project. Latest release: [v1.2.1](https://github.com/Headhunte-121/Watchmark/releases/latest); 1.2.2 in progress |
 | **Platform** | Windows 10 / 11 (the only platform tested) |
-| **Size** | About 11,000 lines of Rust, 8,000 lines of TypeScript, 90 Rust unit tests |
+| **Size** | About 11,000 lines of Rust, 8,000 lines of TypeScript, 49 backend commands, 18 schema migrations |
 | **License** | MIT |
 
 ---
 
 ## Features
 
+*Items marked **(1.2.2)** are on the `develop` branch and ship in the next release.*
+
 ### Playback tracking with VLC
 - Launches VLC on the episode's file and resumes from the last saved position.
 - Follows playback through VLC's HTTP interface, bound to `127.0.0.1` on the first free port between 8080 and 8090 with a random per-session password.
 - Marks an episode **Completed** once you've watched 90% of it (for clips under five minutes, everything except the last 30 seconds). Otherwise it saves your position so you can resume.
 - Ignores accidental launches: a play shorter than 5% of the episode is discarded rather than recorded.
+- **(1.2.2)** Press Play on another episode while one is playing: the old one closes cleanly and the new one is tracked within about a quarter of a second.
 
 ### Library and metadata
 - Search TMDB for shows and movies and add them to your library.
@@ -49,6 +60,7 @@ The project was also a way to learn desktop application engineering end to end: 
 - A background check after launch picks up new seasons, newly scheduled episodes and changed air dates for shows you track.
 - Dashboard with a resume-focused spotlight, Continue Watching, Recently Added, Upcoming Airings and New Season alerts.
 - Personal 0–10 ratings, separate from the TMDB score.
+- **(1.2.2)** A **New Season** badge on posters for 30 days after a show's next season premieres.
 
 ### Local files and the Inbox
 - Scans folders recursively and matches files to episodes from common naming patterns (`S01E02`, `1x02`, anime-style release names, multi-episode files).
@@ -59,6 +71,11 @@ The project was also a way to learn desktop application engineering end to end: 
 - A timeline grouped by day, with consecutive episodes of the same show collapsed into binge sessions.
 - Each play shows when you watched it, how far you got, and how long after airing you watched it.
 - Filter by TV or movies, remove individual plays or whole sessions (with undo), or clear the history.
+
+### Restricted networks (1.2.2)
+- Tells "offline" apart from "TMDB is blocked on this network", which some internet providers (for example Jio) do, by checking neutral test sites and TMDB separately.
+- When TMDB is blocked, explains it and suggests Cloudflare WARP or 1.1.1.1 DNS. TMDB actions fail immediately with that explanation instead of hanging on timeouts.
+- Pauses background updates while TMDB is unreachable and catches up automatically as soon as it's back.
 
 ### Your data
 - Everything lives in one SQLite database under `%LOCALAPPDATA%\WatchMark`, using write-ahead logging.
@@ -76,6 +93,11 @@ The project was also a way to learn desktop application engineering end to end: 
 4. Search for a show, add it, then scan the folder that holds its files.
 
 Each release also includes an MSI installer, a standalone `WatchMark.exe`, and a `SHA256SUMS.txt` you can use to verify the downloads.
+
+> [!IMPORTANT]
+> - The installer isn't code-signed, so **Windows SmartScreen may warn** the first time. Choose *More info → Run anyway* only for a file downloaded from this repository's releases, and check it against `SHA256SUMS.txt` (`Get-FileHash <file> -Algorithm SHA256` in PowerShell).
+> - This is a student project. Your data stays on your PC and backups run daily, but keep your own copy of anything you can't afford to lose.
+> - WatchMark catalogues video files you already have. It doesn't download, stream or share any media.
 
 ### Build from source
 Requirements: Node.js 20 or later, the Rust toolchain (stable), and the Microsoft C++ Build Tools that Tauri needs on Windows.
@@ -118,6 +140,12 @@ graph LR
     Cmd --> TMDB <-->|HTTPS| TMDBAPI[TMDB API]
 ```
 
+### What happens when you press Play
+1. **Launch.** The backend picks a free local port, starts VLC with its web interface bound to `127.0.0.1` and a fresh random password, and returns to the UI in about 20 ms.
+2. **Track.** A Tokio task waits on two things at once, VLC exiting or the next 5-second poll, and does nothing in between. It saves your position on pause, after a big jump, or every 5 minutes of playback.
+3. **Decide.** When VLC closes, the play is recorded as completed (90% or more), in progress, or discarded as an accidental launch (under 5%), and the history and dashboard refresh.
+4. **Store.** Reads use their own read-only connections, so the UI never waits on a write; writes go through a single queue that retries when the database is busy.
+
 | Layer | Technology | Why |
 | :--- | :--- | :--- |
 | Desktop shell | Tauri v2 | Small installer and native windowing using the system WebView2 instead of bundling Chromium. |
@@ -135,11 +163,27 @@ More detail: [System design](docs/architecture/SYSTEM_DESIGN.md) and [Database s
 watchmark-tauri/
 ├── src/                 React frontend (components, stores, hooks, utilities)
 └── src-tauri/
-    ├── src/             Rust backend (commands, db, vlc, scanner, tmdb, backup, ...)
+    ├── src/             Rust backend (commands, db, vlc, scanner, tmdb, network, backup, ...)
     ├── capabilities/    Tauri permission configuration
     └── tauri.conf.json  App and installer configuration
-docs/                    Architecture, development and testing documentation
+docs/                    Features, architecture, development process and testing
+AGENTS.md                Working rules given to the AI coding agents
 ```
+
+---
+
+## Measured results
+
+Measured on one Windows 11 laptop while fixing the related bugs. Read them as indicative, not as benchmarks.
+
+| What | Result |
+| :--- | :--- |
+| Play button responds | **~20 ms** (was up to 2 s); VLC is being tracked 230–740 ms later |
+| Switching episodes while one is playing | **250–430 ms**, mostly closing the previous VLC (this used to fail with an error) |
+| Idle GPU use with animations on | **~70% → 0–1%** after removing a blur-heavy background animation |
+| Watch history paging | All 985 plays in a real database load across 21 pages, with no binge session split between pages |
+| Noticing TMDB is blocked | ~2 s after launch; recovers within one 15-second check once it's reachable |
+| Download size | 4.6 MB installer, 16.6 MB standalone executable |
 
 ---
 
@@ -151,17 +195,32 @@ WatchMark was written with AI coding agents doing most of the typing, while I se
 2. **One task at a time.** Each task was handed to an agent with explicit rules ([`AGENTS.md`](AGENTS.md)): where code lives, which project patterns to follow, and that the code must compile before a task counts as done.
 3. **Review and test by hand.** I read the diffs, ran the app on my own machine, and checked behaviour with Task Manager, the WebView DevTools and the SQLite database itself.
 
-What worked well: the Rust compiler and TypeScript's type checker catch a lot of agent mistakes immediately, and small tasks kept changes reviewable. What didn't: "it compiles" is not "it works". Several real bugs survived because nothing exercised them end to end. One example: a database update in the playback tracker that compared a number with a date string, so watch progress was never saved. The [development process](docs/dev/DEVELOPMENT_PROCESS.md) page covers the workflow and these lessons in more detail.
+What worked well: the Rust compiler and TypeScript's type checker catch a lot of agent mistakes immediately, and small tasks kept changes reviewable. What didn't: "it compiles" is not "it works". Several real bugs survived because nothing exercised them end to end. The [development process](docs/dev/DEVELOPMENT_PROCESS.md) page covers the workflow and these lessons in more detail.
+
+### Bugs worth reading about
+- **Watch progress was never saved.** A SQL `UPDATE` matched an integer timestamp column against a date string, so it never found its row: all 616 tracked plays showed 0%. Found by reading the database directly, not the UI.
+- **"VLC Authentication Error" when switching episodes.** The app scanned VLC's log for the word "error" and treated it as a failure, but VLC prints harmless ones about audio. Launch success is now judged by VLC's interface actually answering.
+- **A blank window on startup.** A React hook ran after an early `return`, so the hook count changed when data arrived, and with no error boundary the whole UI unmounted. Every view now has an error boundary that logs to disk.
+- **Tests that would have deleted the user's data.** One test cleared the app's data folder, and in test builds that pointed at the real one. Test builds now use a temporary folder and a separate credential entry (fix in progress).
 
 ---
 
 ## Testing
 
-- **Rust unit tests** (90) cover the database layer, migrations, backups and restore, filename parsing, input sanitization, the task queue and parts of the TMDB client. Run them with `cargo test` in `watchmark-tauri/src-tauri`.
+- **Rust unit tests** (about 90) cover the database layer, migrations, backups and restore, filename parsing, input sanitization, the task queue and parts of the TMDB client. They currently don't compile on `develop`; the fix, which also isolates them from your real data, is in progress for 1.2.2. Until it lands, don't run `cargo test` on `develop`.
 - **Type checking** with `cargo check` and `tsc` runs on every change, and in CI on GitHub Actions.
-- **Manual testing** on Windows 11 covers the parts that are hard to unit test: VLC playback, the UI and real media folders.
+- **Manual testing** on Windows 11 covers the parts that are hard to unit test: VLC playback, the UI and real media folders. Recent fixes were also checked in the running app through the WebView DevTools protocol.
 
 There are no automated frontend or end-to-end tests yet. See [Testing](docs/testing/TESTING.md) for what is and isn't covered.
+
+---
+
+## Privacy and security
+
+- **Your library and history never leave your PC.** The only outside service is TMDB, which receives search terms and title IDs.
+- **VLC's interface listens on `127.0.0.1` only**, on a free port with a new 16-character password for every session.
+- **The TMDB API key is stored in Windows Credential Manager**, external requests are HTTPS-only, and values from users or TMDB are passed to SQL as bound parameters.
+- **Known weaknesses:** the app's local file-access permissions are broader than they need to be, and an unused internal file protocol should be restricted. Both are documented in [System design](docs/architecture/SYSTEM_DESIGN.md#security-notes).
 
 ---
 
@@ -171,7 +230,7 @@ There are no automated frontend or end-to-end tests yet. See [Testing](docs/test
 - **VLC only.** Tracking depends on VLC's HTTP interface; other players aren't supported.
 - **Needs TMDB.** Adding shows and refreshing metadata require a TMDB API key and a network that can reach TMDB. Some internet providers (for example Jio) block TMDB. WatchMark detects this and suggests Cloudflare WARP or 1.1.1.1 DNS, which usually fixes it. Already-added shows, history, playback and cached artwork keep working either way.
 - **Older watch history.** Plays recorded before v1.2.1 have no saved progress because of a bug fixed in that release.
-- **Open issues** from a code audit are tracked for upcoming releases, including the TV and movie libraries loading only their first 50 items and a too-permissive local file access configuration.
+- **Open issues** from a code audit, being fixed for 1.2.2: the TV and movie libraries load only their first 50 items, the season *Refresh data* button and search's *In Library* badges call backend commands that don't exist yet, and local file access is configured too permissively.
 
 ---
 
@@ -182,6 +241,7 @@ There are no automated frontend or end-to-end tests yet. See [Testing](docs/test
 | v1.0 | Core architecture, SQLite storage, VLC tracking | Released |
 | v1.1 | Folder scanner, Inbox, credential storage | Released |
 | v1.2 | Dashboard spotlight, history timeline, performance fixes | Released (v1.2.1 is current) |
+| v1.2.2 | VLC switching fix, restricted-network handling, New Season badges, full library list, "Recently Matched" sort, test fixes | In progress |
 | v1.3 | Library filtering and sorting, cast and crew details | Planned |
 | v1.4 | VLC audio/subtitle track selection, tray mode | Planned |
 | v1.5 | Viewing statistics, import/export | Planned |
@@ -201,4 +261,6 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 Released under the [MIT License](LICENSE).
 
-Thanks to [VideoLAN](https://www.videolan.org/) for VLC, [TMDB](https://www.themoviedb.org/) for their API, and the [Tauri](https://tauri.app/) project.
+Thanks to [VideoLAN](https://www.videolan.org/) for VLC, [TMDB](https://www.themoviedb.org/) for their API, and the [Tauri](https://tauri.app/) project. Built with Tokio, rusqlite, reqwest, React, Vite, Tailwind CSS, Framer Motion, Zustand and Lucide icons.
+
+**AI tools:** most of the code was written by AI coding agents (Google's Jules and Antigravity, later Claude Code by Anthropic) working issue by issue under my direction. I planned the features, set the rules in [`AGENTS.md`](AGENTS.md), reviewed the changes and tested the app.
