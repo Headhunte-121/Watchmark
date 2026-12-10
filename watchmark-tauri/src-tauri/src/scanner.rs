@@ -374,6 +374,10 @@ pub fn scan_directory(
             }
         })
     {
+        if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+            tracing::info!("[BACKEND] 🛑 Scanner gracefully halted via Cancel signal.");
+            break;
+        }
         let mut path = entry.path().to_path_buf();
 
         if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
@@ -833,6 +837,17 @@ pub fn scan_directory(
                 }
             }
         }
+    }
+
+    if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+        let _ = tx.rollback();
+        tracing::info!("[BACKEND] 🛑 Scan cancelled/timed out; rolled back uncommitted scan transaction.");
+        return Ok(serde_json::json!({
+            "unmatched_count": 0,
+            "auto_matched_count": 0,
+            "matched_items": [],
+            "cancelled": true
+        }));
     }
 
     // Flush remaining buffer

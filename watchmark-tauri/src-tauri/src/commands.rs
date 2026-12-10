@@ -228,6 +228,45 @@ pub async fn check_rate_limit(state: &tauri::State<'_, AppState>) {
     }
 }
 
+#[derive(Clone, Default)]
+pub struct AllowedRoots {
+    roots: Arc<RwLock<Vec<std::path::PathBuf>>>,
+}
+
+impl AllowedRoots {
+    pub fn new(initial_roots: Vec<std::path::PathBuf>) -> Self {
+        let mut canonical = Vec::new();
+        for p in initial_roots {
+            if let Ok(c) = std::fs::canonicalize(&p) {
+                if !canonical.contains(&c) {
+                    canonical.push(c);
+                }
+            }
+        }
+        Self {
+            roots: Arc::new(RwLock::new(canonical)),
+        }
+    }
+
+    pub fn add_root(&self, path: &std::path::Path) {
+        if let Ok(c) = std::fs::canonicalize(path) {
+            if let Ok(mut guard) = self.roots.write() {
+                if !guard.contains(&c) {
+                    guard.push(c);
+                }
+            }
+        }
+    }
+
+    pub fn is_allowed(&self, canonical_path: &std::path::Path) -> bool {
+        if let Ok(guard) = self.roots.read() {
+            guard.iter().any(|root| canonical_path.starts_with(root))
+        } else {
+            false
+        }
+    }
+}
+
 pub struct AppState {
     pub settings: Arc<RwLock<Settings>>,
     pub settings_tx: mpsc::Sender<Settings>,
@@ -243,6 +282,7 @@ pub struct AppState {
     pub is_scan_cancelled: Arc<AtomicBool>,
     pub is_scan_paused: Arc<AtomicBool>,
     pub live_playback_time: Arc<RwLock<f64>>,
+    pub allowed_roots: AllowedRoots,
 }
 
 #[tauri::command]
@@ -1170,8 +1210,13 @@ pub async fn add_to_tracker(
     };
 
     // Spawn a dedicated background task that does NOT block the main thread and can handle async fetch loops
+    let timeout_token = CancellationToken::new();
+    let timeout_token_task = timeout_token.clone();
     let task = tokio::task::spawn(async move {
         use tauri::Manager;
+        if timeout_token_task.is_cancelled() {
+            return Err(AppError::Custom("Task Cancelled".to_string()));
+        }
         let state_clone = app_clone_for_task.state::<AppState>();
         let high_performance_mode = state_clone.settings.read().unwrap().high_performance_mode;
         let failed_syncs_clone = state_clone.failed_image_syncs.clone();
@@ -1309,7 +1354,7 @@ pub async fn add_to_tracker(
 
         let media_id = media_id_res;
 
-        let token = CancellationToken::new();
+        let token = timeout_token_task.child_token();
         {
             let mut tokens = cancel_tokens_clone.write().unwrap();
             tokens.insert(media_id.to_string(), token.clone());
@@ -1792,7 +1837,11 @@ pub async fn add_to_tracker(
 
     match tokio::time::timeout(std::time::Duration::from_secs(15), task).await {
         Ok(res) => res.unwrap_or(Err(AppError::Custom("Task panicked".to_string()))),
-        Err(_) => Err(AppError::Custom("Task Timed Out".to_string())),
+        Err(_) => {
+            timeout_token.cancel();
+            tracing::warn!("[TMDB] ⏱️ add_to_tracker timed out after 15s; cooperative cancellation signaled.");
+            Err(AppError::Custom("Task Timed Out".to_string()))
+        }
     }
 }
 
@@ -3307,6 +3356,7 @@ pub async fn run_scan_directory(
     state.is_scan_cancelled.store(false, Ordering::SeqCst);
     state.is_scan_paused.store(false, Ordering::SeqCst);
     let cancel_flag = state.is_scan_cancelled.clone();
+    let cancel_flag_on_timeout = state.is_scan_cancelled.clone();
     let pause_flag = state.is_scan_paused.clone();
 
     let supported_extensions = {
@@ -3315,6 +3365,7 @@ pub async fn run_scan_directory(
     };
 
     let _ = app_handle.asset_protocol_scope().allow_directory(&directory, true);
+    state.allowed_roots.add_root(std::path::Path::new(&directory));
 
     let task = tokio::task::spawn_blocking(move || {
         #[cfg(windows)]
@@ -3343,9 +3394,13 @@ pub async fn run_scan_directory(
     // Provide a generous timeout for massive directory scans (e.g. 5 minutes)
     match tokio::time::timeout(std::time::Duration::from_secs(300), task).await {
         Ok(res) => res.unwrap_or(Err(AppError::Custom("Task panicked".to_string()))),
-        Err(_) => Err(AppError::Custom(
-            "Scan Directory Task Timed Out".to_string(),
-        )),
+        Err(_) => {
+            cancel_flag_on_timeout.store(true, Ordering::SeqCst);
+            tracing::warn!("[SCAN] ⏱️ Directory scan timed out after 300s; cooperative cancellation signaled.");
+            Err(AppError::Custom(
+                "Scan Directory Task Timed Out".to_string(),
+            ))
+        }
     }
 }
 
@@ -3400,6 +3455,7 @@ pub async fn perform_tmdb_search(
     let cancel_tokens = state.cancel_tokens.clone();
 
     let app_handle = app.clone();
+    let task_token = token.clone();
     let task = tokio::task::spawn(async move {
         use tauri::Manager;
         let inner_state = app_handle.state::<AppState>();
@@ -3424,7 +3480,7 @@ pub async fn perform_tmdb_search(
         tracing::info!("[NET] 🌐 Sending search query to TMDB API...");
 
         tokio::select! {
-            _ = token.cancelled() => {
+            _ = task_token.cancelled() => {
                 Err(AppError::Custom("Search Task Cancelled".to_string()))
             }
             res = crate::tmdb::search_media(&api_key, &query, year.as_deref(), p) => {
@@ -3445,7 +3501,11 @@ pub async fn perform_tmdb_search(
 
     let result = match tokio::time::timeout(std::time::Duration::from_secs(15), task).await {
         Ok(res) => res.unwrap_or(Err(AppError::Custom("Task panicked".to_string()))),
-        Err(_) => Err(AppError::Custom("Task Timed Out".to_string())),
+        Err(_) => {
+            token.cancel();
+            tracing::warn!("[TMDB] ⏱️ perform_tmdb_search timed out after 15s; cooperative cancellation signaled.");
+            Err(AppError::Custom("Task Timed Out".to_string()))
+        }
     };
 
     {
@@ -3648,8 +3708,13 @@ pub async fn assign_unmatched_to_tracker(
         poster_size,
     };
 
+    let timeout_token = CancellationToken::new();
+    let timeout_token_task = timeout_token.clone();
     let task = tokio::task::spawn(async move {
         use tauri::Manager;
+        if timeout_token_task.is_cancelled() {
+            return Err(AppError::Custom("Task Cancelled".to_string()));
+        }
         let state = app_clone_for_task.state::<AppState>();
         let high_performance_mode = state.settings.read().unwrap().high_performance_mode;
         let failed_syncs_clone = state.failed_image_syncs.clone();
@@ -3815,7 +3880,7 @@ pub async fn assign_unmatched_to_tracker(
 
         let media_id = media_id_res;
 
-        let token = CancellationToken::new();
+        let token = timeout_token_task.child_token();
         {
             let mut tokens = cancel_tokens_clone.write().unwrap();
             tokens.insert(media_id.to_string(), token.clone());
@@ -4328,7 +4393,11 @@ pub async fn assign_unmatched_to_tracker(
 
     let result = match tokio::time::timeout(std::time::Duration::from_secs(15), task).await {
         Ok(res) => res.unwrap_or(Err(AppError::Custom("Task panicked".to_string()))),
-        Err(_) => Err(AppError::Custom("Task Timed Out".to_string())),
+        Err(_) => {
+            timeout_token.cancel();
+            tracing::warn!("[TMDB] ⏱️ assign_unmatched_to_tracker timed out after 15s; cooperative cancellation signaled.");
+            Err(AppError::Custom("Task Timed Out".to_string()))
+        }
     };
 
     {
