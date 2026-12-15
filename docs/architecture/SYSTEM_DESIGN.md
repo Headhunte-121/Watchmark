@@ -153,8 +153,8 @@ What's in place:
 - External network access is HTTPS-only.
 - Values that come from the user or TMDB are passed to SQL as bound parameters, not formatted into the query text.
 - A Content Security Policy restricts what the WebView can load.
+- The asset protocol and the custom `watchmark://` protocol serve files only from the app's data folder and the folders the user has scanned (since v1.2.2).
 
 Known weaknesses, recorded for future work:
-- The Tauri asset protocol scope and the file-system permissions in `capabilities/default.json` are much broader than needed (they allow reading most of the disk).
-- The custom `watchmark://` protocol in `main.rs` will serve any absolute file path, and the frontend doesn't use it. It should be restricted or removed.
+- The file-system read permissions in `capabilities/default.json` are still broader than needed (they include `C:\Users\**` and any video file).
 - The font is downloaded from a third-party server at first launch without an integrity check.

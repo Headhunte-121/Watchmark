@@ -11,7 +11,8 @@ This document provides a public overview of completed milestones and upcoming fe
 | **v1.0.0** | Core Architecture & VLC Telemetry | ✅ Completed | Shipped |
 | **v1.1.0** | Filesystem Scanner & Storage Safety | ✅ Completed | Shipped |
 | **v1.2.0** | Spotlight Recommendation & Timeline Virtualization | ✅ Completed | Shipped |
-| **v1.2.1** | Watch History Overhaul & Stability Patch | 🚀 Current Stable | Shipped |
+| **v1.2.1** | Watch History Overhaul & Stability Patch | ✅ Completed | Shipped |
+| **v1.2.2** | Playback, Connectivity & Library Fixes | 🚀 Current Stable | Shipped |
 | **v1.3.0** | Library Intelligence & Deep Metadata | 🔨 In Active Development | Q4 2026 |
 | **v1.4.0** | VLC Controls Pro & Background Automation | 📋 Planned | Q1 2027 |
 | **v1.5.0** | Viewing Analytics & Data Portability | 📋 Planned | Q2 2027 |
@@ -44,12 +45,20 @@ This document provides a public overview of completed milestones and upcoming fe
 * **WebView2 GPU Optimization:** Eliminated backdrop-filter composition overhead, reducing idle GPU usage from ~70% to 0.0% – 1.0%.
 * **Global Quick Search:** Floating search bar filtering library grids and dashboard rows in real time.
 
-### ✅ v1.2.1 — Watch History Overhaul & Stability Patch (Current Release)
+### ✅ v1.2.1 — Watch History Overhaul & Stability Patch
 * **Rebuilt Watch History:** Day-grouped timeline with pinned day headings, daily totals, filters (All / TV Shows / Movies), and complete history loading as you scroll.
 * **History Management:** Remove a play or a whole binge session with Undo, or clear the full history.
 * **Crash Recovery:** Pages that fail to render show a recovery panel instead of a blank window, with errors written to `WatchMark.log`.
 * **Playback Tracking Fix:** Completion of VLC plays is recorded in History again.
 * **Verified Backups:** SHA-256 checksum files for every backup, verified on restore, with a configurable retention limit (default 5).
+
+### ✅ v1.2.2 — Playback, Connectivity & Library Fixes (Current Release)
+* **Instant episode switching:** Pressing Play while another episode is playing switches cleanly, with no false "VLC Authentication Error", and Play responds immediately.
+* **Restricted networks:** Detects when TMDB is blocked (for example by Jio) and suggests Cloudflare WARP or 1.1.1.1 DNS; background updates pause and resume automatically.
+* **New Season badges** on posters and season tabs for 30 days after a premiere.
+* **Full library:** Every title loads (not just the first 50), with a new **Recently Matched** sort and **New files** tag.
+* **Working season refresh and In Library badges.**
+* **Hardening:** File access limited to the app's data and scanned folders, graceful shutdown from the tray, real cancellation on timeouts, and a test suite isolated from user data.
 
 ---
 

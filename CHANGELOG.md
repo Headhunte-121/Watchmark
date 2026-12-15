@@ -9,7 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-15
+
 ### Added
+* **Recently Matched** sort in the TV and movie libraries: titles whose files you linked most recently come first, and titles with files linked in the last 24 hours carry a **New files** tag, so you can see what an Inbox session or folder scan just added.
 * **New Season badges**: Shows whose next season (season 2 or later) premiered in the last 30 days now carry an orange **New Season** badge on their posters in the TV library and the Dashboard's Recently Added row, and that season's tab is marked **New** on the show page.
 * **Help when TMDB is blocked**: WatchMark now tells the difference between being offline and TMDB being blocked on your network (which some internet providers, such as Jio, do). When TMDB is blocked, a message suggests turning on Cloudflare WARP or using 1.1.1.1 as your DNS, with a **Retry** button and a link to WARP.
 
@@ -18,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * While TMDB can't be reached, actions that need it fail straight away with a clear explanation instead of waiting through long timeouts.
 
 ### Fixed
+* **Libraries showed only 50 titles**: the TV and movie libraries now load every title, and search and filters work across all of them.
+* **Season "Refresh data" button**: it called a backend command that didn't exist, so it always failed. It now re-downloads that season's episode titles, descriptions, runtimes, images and air dates from TMDB, keeping air dates you edited yourself and your watched status.
+* **"In Library" badges in Search** now appear on titles you already have; they depended on the same missing kind of command.
+* The "Library restored" message after restoring a backup now shows the right number of titles.
 * The background show update kept retrying every show when TMDB was unreachable, then waited 12 hours before trying again. It now pauses while TMDB is unreachable and runs as soon as it's reachable again.
 * Images that failed to download are retried as soon as TMDB is reachable again, and ones that fail twice are no longer dropped from the retry queue.
 * Some error messages showed raw technical text such as `{"code":"OFFLINE",...}` instead of a readable message.

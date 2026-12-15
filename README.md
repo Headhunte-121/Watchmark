@@ -36,7 +36,7 @@ The project was also a way to learn desktop application engineering end to end: 
 
 | | |
 | :--- | :--- |
-| **Status** | Active student project. Latest release: [v1.2.1](https://github.com/Headhunte-121/Watchmark/releases/latest); 1.2.2 in progress |
+| **Status** | Active student project. Latest release: [v1.2.2](https://github.com/Headhunte-121/Watchmark/releases/latest) |
 | **Platform** | Windows 10 / 11 (the only platform tested) |
 | **Scope** | 49 backend commands, 18 schema migrations |
 | **License** | MIT |
@@ -45,14 +45,12 @@ The project was also a way to learn desktop application engineering end to end: 
 
 ## Features
 
-*Items marked **(1.2.2)** are on the `develop` branch and ship in the next release.*
-
 ### Playback tracking with VLC
 - Launches VLC on the episode's file and resumes from the last saved position.
 - Follows playback through VLC's HTTP interface, bound to `127.0.0.1` on the first free port between 8080 and 8090 with a random per-session password.
 - Marks an episode **Completed** once you've watched 90% of it (for clips under five minutes, everything except the last 30 seconds). Otherwise it saves your position so you can resume.
 - Ignores accidental launches: a play shorter than 5% of the episode is discarded rather than recorded.
-- **(1.2.2)** Press Play on another episode while one is playing: the old one closes cleanly and the new one is tracked within about a quarter of a second.
+- Press Play on another episode while one is playing: the old one closes cleanly and the new one is tracked within about a quarter of a second.
 
 ### Library and metadata
 - Search TMDB for shows and movies and add them to your library.
@@ -60,7 +58,7 @@ The project was also a way to learn desktop application engineering end to end: 
 - A background check after launch picks up new seasons, newly scheduled episodes and changed air dates for shows you track.
 - Dashboard with a resume-focused spotlight, Continue Watching, Recently Added, Upcoming Airings and New Season alerts.
 - Personal 0–10 ratings, separate from the TMDB score.
-- **(1.2.2)** A **New Season** badge on posters for 30 days after a show's next season premieres.
+- A **New Season** badge on posters for 30 days after a show's next season premieres.
 
 ### Local files and the Inbox
 - Scans folders recursively and matches files to episodes from common naming patterns (`S01E02`, `1x02`, anime-style release names, multi-episode files).
@@ -72,7 +70,7 @@ The project was also a way to learn desktop application engineering end to end: 
 - Each play shows when you watched it, how far you got, and how long after airing you watched it.
 - Filter by TV or movies, remove individual plays or whole sessions (with undo), or clear the history.
 
-### Restricted networks (1.2.2)
+### Restricted networks
 - Tells "offline" apart from "TMDB is blocked on this network", which some internet providers (for example Jio) do, by checking neutral test sites and TMDB separately.
 - When TMDB is blocked, explains it and suggests Cloudflare WARP or 1.1.1.1 DNS. TMDB actions fail immediately with that explanation instead of hanging on timeouts.
 - Pauses background updates while TMDB is unreachable and catches up automatically as soon as it's back.
@@ -201,13 +199,13 @@ What worked well: the Rust compiler and TypeScript's type checker catch a lot of
 - **Watch progress was never saved.** A SQL `UPDATE` matched an integer timestamp column against a date string, so it never found its row: all 616 tracked plays showed 0%. Found by reading the database directly, not the UI.
 - **"VLC Authentication Error" when switching episodes.** The app scanned VLC's log for the word "error" and treated it as a failure, but VLC prints harmless ones about audio. Launch success is now judged by VLC's interface actually answering.
 - **A blank window on startup.** A React hook ran after an early `return`, so the hook count changed when data arrived, and with no error boundary the whole UI unmounted. Every view now has an error boundary that logs to disk.
-- **Tests that would have deleted the user's data.** One test cleared the app's data folder, and in test builds that pointed at the real one. Test builds now use a temporary folder and a separate credential entry (fix in progress).
+- **Tests that would have deleted the user's data.** One test cleared the app's data folder, and in test builds that pointed at the real one. Test builds now use a temporary folder and a separate credential entry.
 
 ---
 
 ## Testing
 
-- **Rust unit tests** (about 90) cover the database layer, migrations, backups and restore, filename parsing, input sanitization, the task queue and parts of the TMDB client. They currently don't compile on `develop`; the fix, which also isolates them from your real data, is in progress for 1.2.2. Until it lands, don't run `cargo test` on `develop`.
+- **Rust unit tests** (about 90) cover the database layer, migrations, backups and restore, filename parsing, input sanitization, the task queue and parts of the TMDB client. They run against a temporary data folder, never your real library, and all pass as of v1.2.2.
 - **Type checking** with `cargo check` and `tsc` runs on every change, and in CI on GitHub Actions.
 - **Manual testing** on Windows 11 covers the parts that are hard to unit test: VLC playback, the UI and real media folders. Recent fixes were also checked in the running app through the WebView DevTools protocol.
 
@@ -220,7 +218,8 @@ There are no automated frontend or end-to-end tests yet. See [Testing](docs/test
 - **Your library and history never leave your PC.** The only outside service is TMDB, which receives search terms and title IDs.
 - **VLC's interface listens on `127.0.0.1` only**, on a free port with a new 16-character password for every session.
 - **The TMDB API key is stored in Windows Credential Manager**, external requests are HTTPS-only, and values from users or TMDB are passed to SQL as bound parameters.
-- **Known weaknesses:** the app's local file-access permissions are broader than they need to be, and an unused internal file protocol should be restricted. Both are documented in [System design](docs/architecture/SYSTEM_DESIGN.md#security-notes).
+- **File access is limited** (since v1.2.2): the app's image and file protocols serve only its own data folder and the folders you scan.
+- **Known weakness:** the file-system read permissions given to the frontend are still broader than needed. See [System design](docs/architecture/SYSTEM_DESIGN.md#security-notes).
 
 ---
 
@@ -230,7 +229,6 @@ There are no automated frontend or end-to-end tests yet. See [Testing](docs/test
 - **VLC only.** Tracking depends on VLC's HTTP interface; other players aren't supported.
 - **Needs TMDB.** Adding shows and refreshing metadata require a TMDB API key and a network that can reach TMDB. Some internet providers (for example Jio) block TMDB. WatchMark detects this and suggests Cloudflare WARP or 1.1.1.1 DNS, which usually fixes it. Already-added shows, history, playback and cached artwork keep working either way.
 - **Older watch history.** Plays recorded before v1.2.1 have no saved progress because of a bug fixed in that release.
-- **Open issues** from a code audit, being fixed for 1.2.2: the TV and movie libraries load only their first 50 items, the season *Refresh data* button and search's *In Library* badges call backend commands that don't exist yet, and local file access is configured too permissively.
 
 ---
 
@@ -240,8 +238,8 @@ There are no automated frontend or end-to-end tests yet. See [Testing](docs/test
 | :--- | :--- | :--- |
 | v1.0 | Core architecture, SQLite storage, VLC tracking | Released |
 | v1.1 | Folder scanner, Inbox, credential storage | Released |
-| v1.2 | Dashboard spotlight, history timeline, performance fixes | Released (v1.2.1 is current) |
-| v1.2.2 | VLC switching fix, restricted-network handling, New Season badges, full library list, "Recently Matched" sort, test fixes | In progress |
+| v1.2 | Dashboard spotlight, history timeline, performance fixes | Released |
+| v1.2.2 | VLC switching fix, restricted-network handling, New Season badges, full library list, "Recently Matched" sort, test fixes | Released (current) |
 | v1.3 | Library filtering and sorting, cast and crew details | Planned |
 | v1.4 | VLC audio/subtitle track selection, tray mode | Planned |
 | v1.5 | Viewing statistics, import/export | Planned |

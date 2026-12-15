@@ -68,6 +68,11 @@ Plays of the same show less than 6 hours apart share a session ID, so they appea
 **Keeping it current**
 - A few seconds after launch, WatchMark checks your tracked shows for new seasons, newly scheduled episodes and changed air dates.
 - Manually edited air dates are never overwritten by a refresh.
+- **Refresh data** on a season tab re-downloads that season's episode details from TMDB on demand, keeping your watched status and edited air dates.
+
+**Browsing the library**
+- The TV and movie libraries show every title, with search and filters across all of them.
+- Sort by recently added, last watched, title, release year, your rating, TMDB rating or **Recently Matched**, which puts the titles whose files you linked most recently first. Titles with files linked in the last 24 hours carry a **New files** tag.
 
 ---
 
@@ -181,9 +186,6 @@ Files the scanner couldn't match are grouped by their guessed show name.
 These look like features in the UI or older docs but don't work yet:
 
 - The tray's **Check for Updates** item is a placeholder. It always reports that WatchMark is up to date.
-- The season-level **Refresh data** button on show pages calls a backend command that doesn't exist yet, so it fails.
-- The **In Library** badges in search results don't appear, because the lookup they depend on uses a command that doesn't exist.
-- The TV and movie libraries load only their first 50 items.
 - Backdated "archive" imports of past viewing exist in the backend but have no button in the UI yet.
 
 These are tracked for upcoming releases. See the [roadmap](../ROADMAP.md).

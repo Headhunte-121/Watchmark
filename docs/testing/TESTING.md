@@ -12,6 +12,8 @@ cd watchmark-tauri/src-tauri
 cargo test
 ```
 
+Test builds use a temporary data folder and a separate credential entry, so running the tests never touches your real library. All 90 pass as of v1.2.2.
+
 | Test module | Tests | Covers |
 | :--- | :---: | :--- |
 | `db_tests.rs`, `db_tests_append.rs` | 35 | Schema constraints, migrations, cascading deletes, history ordering and grouping, date handling, ratings, file-name parsing |
@@ -82,6 +84,17 @@ Run these on a Windows machine with VLC installed before a release.
 | :--- | :--- | :--- |
 | Idle GPU | Leave the Dashboard idle with animations on; check Task Manager | GPU usage stays near 0% |
 | Render error | Force an error in one view (development build only) | That view shows a recovery panel; the sidebar still works; the error is in `WatchMark.log` |
+
+## Verified for v1.2.2
+
+These were checked for the v1.2.2 release, in the running app with a real library (46 shows, 15 movies, 1,020 history rows):
+- All 90 Rust tests pass, three runs in a row, and the real data folder is unchanged afterwards.
+- The libraries return every title; "Recently Matched" sorts by link time; the In Library lookup returns all 61 titles.
+- Season **Refresh data** updates a real season from TMDB and leaves watched status and progress unchanged; on a movie it returns a clear message.
+- The v19 upgrade on a copy of the real database: existing links untouched, new links and relinks stamped, other edits not, integrity check passes.
+- A cached poster loads through the asset protocol, and a file outside the allowed folders (`C:\Windows\win.ini`) is refused.
+- The app closes cleanly from the window within 10 seconds.
+- Pressing Play while another episode plays switches without an error, and Play responds in about 20 ms.
 
 ## Verified for v1.2.1
 
