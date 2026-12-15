@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * **Slow Play button**: pressing Play no longer waits up to 2 seconds before responding; VLC opens in the background.
 * Switching episodes no longer reports the closed episode as "Playback interrupted", and a session can no longer lose progress tracking because the previous one was closed.
 * If VLC is playing but WatchMark can't read its progress, or VLC closes before playback starts, you now get a message explaining it instead of nothing happening.
+* **Quitting from the tray** now closes WatchMark properly, like closing the window: running scans stop, pending changes are saved and the window position is remembered. Before, it exited immediately.
+* When adding a show, searching TMDB or scanning a folder takes too long and times out, that work is now actually stopped. Before, WatchMark reported the timeout but the work carried on in the background and could still change your library afterwards.
+
+### Security
+* WatchMark can now read files only from its own data folder and the folders you scan. Before, its internal file access reached every file on your drives.
 
 ## [1.2.1] - 2026-11-08
 

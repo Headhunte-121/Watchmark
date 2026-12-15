@@ -38,13 +38,8 @@
       "assetProtocol": {
         "enable": true,
         "scope": [
-          "**",
           "$APP_LOCAL_DATA/**",
-          "$APPDATA/**",
-          "C:\\Users\\**",
-          "C:/**",
-          "D:/**",
-          "E:/**"
+          "$APPDATA/**"
         ]
       }
     }

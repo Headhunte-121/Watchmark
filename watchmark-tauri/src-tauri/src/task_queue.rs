@@ -4,10 +4,15 @@
 // 3. No raw println! allowed.
 
 use rusqlite::{params, Connection};
-use std::sync::{mpsc, MutexGuard};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{mpsc, Arc, MutexGuard};
 use std::thread;
 use tauri::Emitter;
 use tokio::sync::oneshot;
+
+const STATE_RUNNING: u8 = 0;
+const STATE_STOP_REQUESTED: u8 = 1;
+const STATE_STOPPED: u8 = 2;
 
 pub enum DbAction {
     UpdateMediaRating(i32, Option<i32>),
@@ -25,59 +30,65 @@ pub enum DbTask {
 pub struct DbTaskQueue {
     high_priority_tx: mpsc::Sender<DbTask>,
     low_priority_tx: mpsc::Sender<DbTask>,
+    state: Arc<AtomicU8>,
 }
 
 impl DbTaskQueue {
     pub fn new(app_handle: tauri::AppHandle) -> Self {
-        let (high_priority_tx, high_priority_rx) = mpsc::channel::<DbTask>();
-        let (low_priority_tx, low_priority_rx) = mpsc::channel::<DbTask>();
-
-        let app_handle_worker = app_handle.clone();
-        thread::spawn(move || loop {
-            match high_priority_rx.try_recv() {
-                Ok(task) => {
-                    Self::execute_task(task, Some(&app_handle_worker));
-                    continue;
-                }
-                Err(mpsc::TryRecvError::Disconnected) => break,
-                Err(mpsc::TryRecvError::Empty) => match low_priority_rx.try_recv() {
-                    Ok(task) => {
-                        Self::execute_task(task, Some(&app_handle_worker));
-                        continue;
-                    }
-                    Err(mpsc::TryRecvError::Disconnected) => break,
-                    Err(mpsc::TryRecvError::Empty) => {
-                        thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                },
-            }
-        });
-
-        Self {
-            high_priority_tx,
-            low_priority_tx,
-        }
+        Self::spawn_worker(Some(app_handle))
     }
 
     // Secondary constructor for tests without app_handle
     #[cfg(test)]
     pub fn new_for_tests() -> Self {
+        Self::spawn_worker(None)
+    }
+
+    fn spawn_worker(app_handle: Option<tauri::AppHandle>) -> Self {
         let (high_priority_tx, high_priority_rx) = mpsc::channel::<DbTask>();
         let (low_priority_tx, low_priority_rx) = mpsc::channel::<DbTask>();
+        let state = Arc::new(AtomicU8::new(STATE_RUNNING));
+        let worker_state = state.clone();
 
         thread::spawn(move || loop {
             match high_priority_rx.try_recv() {
-                Ok(task) => {
-                    Self::execute_task(task, None);
+                Ok(DbTask::Shutdown(tx)) => {
+                    Self::drain_and_stop(
+                        tx,
+                        &high_priority_rx,
+                        &low_priority_rx,
+                        &worker_state,
+                        app_handle.as_ref(),
+                    );
+                    break;
+                }
+                Ok(DbTask::Action(action)) => {
+                    Self::execute_action_task(action, app_handle.as_ref());
                     continue;
                 }
-                Err(mpsc::TryRecvError::Disconnected) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    worker_state.store(STATE_STOPPED, Ordering::SeqCst);
+                    break;
+                }
                 Err(mpsc::TryRecvError::Empty) => match low_priority_rx.try_recv() {
-                    Ok(task) => {
-                        Self::execute_task(task, None);
+                    Ok(DbTask::Shutdown(tx)) => {
+                        Self::drain_and_stop(
+                            tx,
+                            &high_priority_rx,
+                            &low_priority_rx,
+                            &worker_state,
+                            app_handle.as_ref(),
+                        );
+                        break;
+                    }
+                    Ok(DbTask::Action(action)) => {
+                        Self::execute_action_task(action, app_handle.as_ref());
                         continue;
                     }
-                    Err(mpsc::TryRecvError::Disconnected) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        worker_state.store(STATE_STOPPED, Ordering::SeqCst);
+                        break;
+                    }
                     Err(mpsc::TryRecvError::Empty) => {
                         thread::sleep(std::time::Duration::from_millis(10));
                     }
@@ -88,37 +99,61 @@ impl DbTaskQueue {
         Self {
             high_priority_tx,
             low_priority_tx,
+            state,
         }
     }
 
-    fn execute_task(task: DbTask, app_handle: Option<&tauri::AppHandle>) {
-        match task {
-            DbTask::Action(action) => {
-                // In tests we might not have a full environment to get_db_connection
-                // This will silently fail or warn in real app if DB is inaccessible
-                if let Ok(mut conn) = crate::db::get_db_connection() {
-                    let _ = Self::execute_action(&mut conn, action, app_handle);
-                } else {
-                    // For test simplicity, allow test closures that don't need real DB connections
-                    // to execute with a dummy memory DB if get_db_connection fails,
-                    // OR handle gracefully without panicking the queue thread.
-                    if let DbAction::ExecuteClosure(func) = action {
-                        if let Ok(conn) = Connection::open_in_memory() {
-                            // leak the mutex strictly for test purposes so the borrow checker is happy
-                            // with the lifetime, since the closure expects a 'static mutex guard.
-                            // Only triggered when DB path fails (test env).
-                            let m = Box::leak(Box::new(std::sync::Mutex::new(conn)));
-                            if let Ok(mut lock) = m.lock() {
-                                func(&mut lock);
-                            }
-                        }
-                    } else {
-                        tracing::debug!("Failed to get db connection in task queue worker");
+    fn drain_and_stop(
+        initial_tx: oneshot::Sender<()>,
+        high_priority_rx: &mpsc::Receiver<DbTask>,
+        low_priority_rx: &mpsc::Receiver<DbTask>,
+        state: &AtomicU8,
+        app_handle: Option<&tauri::AppHandle>,
+    ) {
+        state.store(STATE_STOP_REQUESTED, Ordering::SeqCst);
+        let mut acks = vec![initial_tx];
+
+        while let Ok(task) = high_priority_rx.try_recv() {
+            match task {
+                DbTask::Action(action) => Self::execute_action_task(action, app_handle),
+                DbTask::Shutdown(tx) => acks.push(tx),
+            }
+        }
+        while let Ok(task) = low_priority_rx.try_recv() {
+            match task {
+                DbTask::Action(action) => Self::execute_action_task(action, app_handle),
+                DbTask::Shutdown(tx) => acks.push(tx),
+            }
+        }
+
+        state.store(STATE_STOPPED, Ordering::SeqCst);
+        tracing::info!("[QUEUE] 🛑 DbTaskQueue drained pending tasks and closed worker.");
+        for ack in acks {
+            let _ = ack.send(());
+        }
+    }
+
+    fn execute_action_task(action: DbAction, app_handle: Option<&tauri::AppHandle>) {
+        // In tests we might not have a full environment to get_db_connection
+        // This will silently fail or warn in real app if DB is inaccessible
+        if let Ok(mut conn) = crate::db::get_db_connection() {
+            let _ = Self::execute_action(&mut conn, action, app_handle);
+        } else {
+            // For test simplicity, allow test closures that don't need real DB connections
+            // to execute with a dummy memory DB if get_db_connection fails,
+            // OR handle gracefully without panicking the queue thread.
+            if let DbAction::ExecuteClosure(func) = action {
+                if let Ok(conn) = Connection::open_in_memory() {
+                    // leak the mutex strictly for test purposes so the borrow checker is happy
+                    // with the lifetime, since the closure expects a 'static mutex guard.
+                    // Only triggered when DB path fails (test env).
+                    let m = Box::leak(Box::new(std::sync::Mutex::new(conn)));
+                    if let Ok(mut lock) = m.lock() {
+                        func(&mut lock);
                     }
                 }
-            }
-            DbTask::Shutdown(tx) => {
-                let _ = tx.send(());
+            } else {
+                tracing::debug!("Failed to get db connection in task queue worker");
             }
         }
     }
@@ -273,10 +308,18 @@ impl DbTaskQueue {
     }
 
     pub fn push_high_priority_action(&self, action: DbAction) {
+        if self.state.load(Ordering::SeqCst) != STATE_RUNNING {
+            tracing::warn!("[QUEUE] Rejected high-priority write: queue is shutting down.");
+            return;
+        }
         let _ = self.high_priority_tx.send(DbTask::Action(action));
     }
 
     pub fn push_low_priority_action(&self, action: DbAction) {
+        if self.state.load(Ordering::SeqCst) != STATE_RUNNING {
+            tracing::warn!("[QUEUE] Rejected low-priority write: queue is shutting down.");
+            return;
+        }
         let _ = self.low_priority_tx.send(DbTask::Action(action));
     }
 
@@ -284,6 +327,10 @@ impl DbTaskQueue {
     where
         F: FnOnce(&mut MutexGuard<'static, Connection>) + Send + 'static,
     {
+        if self.state.load(Ordering::SeqCst) != STATE_RUNNING {
+            tracing::warn!("[QUEUE] Rejected high-priority closure: queue is shutting down.");
+            return;
+        }
         let _ = self
             .high_priority_tx
             .send(DbTask::Action(DbAction::ExecuteClosure(Box::new(func))));
@@ -293,13 +340,27 @@ impl DbTaskQueue {
     where
         F: FnOnce(&mut MutexGuard<'static, Connection>) + Send + 'static,
     {
+        if self.state.load(Ordering::SeqCst) != STATE_RUNNING {
+            tracing::warn!("[QUEUE] Rejected low-priority closure: queue is shutting down.");
+            return;
+        }
         let _ = self
             .low_priority_tx
             .send(DbTask::Action(DbAction::ExecuteClosure(Box::new(func))));
     }
 
     pub fn shutdown(&self, tx: oneshot::Sender<()>) {
-        let _ = self.high_priority_tx.send(DbTask::Shutdown(tx));
+        if self.state.load(Ordering::SeqCst) == STATE_STOPPED {
+            let _ = tx.send(());
+            return;
+        }
+        self.state.store(STATE_STOP_REQUESTED, Ordering::SeqCst);
+        if let Err(mpsc::SendError(DbTask::Shutdown(recovered_tx))) =
+            self.high_priority_tx.send(DbTask::Shutdown(tx))
+        {
+            self.state.store(STATE_STOPPED, Ordering::SeqCst);
+            let _ = recovered_tx.send(());
+        }
     }
 
     /// Note: std::sync::mpsc::Sender does not have a `try_recv` or `clear` method.

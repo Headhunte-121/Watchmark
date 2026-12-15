@@ -129,6 +129,64 @@ pub fn execute_cold_swap(app_dir: &std::path::Path) {
     }
 }
 
+fn initiate_graceful_shutdown(app_handle: tauri::AppHandle) {
+    static SHUTTING_DOWN: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    if SHUTTING_DOWN.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+
+    // Save window bounds before exiting
+    if let Some(window) = app_handle.get_webview_window("main") {
+        if let Ok(outer_pos) = window.outer_position() {
+            if let Ok(outer_size) = window.inner_size() {
+                if let Some(state) = app_handle.try_state::<commands::AppState>() {
+                    if let Ok(mut settings) = state.settings.write() {
+                        let is_maximized = window.is_maximized().unwrap_or(false);
+                        let is_fullscreen = window.is_fullscreen().unwrap_or(false);
+
+                        settings.x = outer_pos.x;
+                        settings.y = outer_pos.y;
+                        settings.is_maximized = is_maximized;
+                        settings.is_fullscreen = is_fullscreen;
+
+                        if !is_maximized && !is_fullscreen {
+                            let scale_factor = window.scale_factor().unwrap_or(1.0);
+                            settings.width = (outer_size.width as f64 / scale_factor) as i32;
+                            settings.height = (outer_size.height as f64 / scale_factor) as i32;
+                        }
+
+                        let _ = crate::settings::save_settings(&*settings);
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(state) = app_handle.try_state::<commands::AppState>() {
+        state
+            .is_scan_cancelled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Ok(mut tokens) = state.cancel_tokens.write() {
+            for (_, token) in tokens.drain() {
+                token.cancel();
+            }
+        }
+
+        let db_queue = state.db_queue.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        db_queue.shutdown(tx);
+
+        tauri::async_runtime::spawn(async move {
+            // Wait for maximum 2 seconds for worker thread to drain
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), rx).await;
+            app_handle.exit(0);
+        });
+    } else {
+        app_handle.exit(0);
+    }
+}
+
 fn main() {
     let app_dir = db::get_app_data_dir();
 
@@ -172,47 +230,8 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let app_handle = window.app_handle().clone();
-
-                // Save window bounds before exiting
-                if let Ok(outer_pos) = window.outer_position() {
-                    if let Ok(outer_size) = window.inner_size() {
-                        if let Some(state) = app_handle.try_state::<commands::AppState>() {
-                            if let Ok(mut settings) = state.settings.write() {
-                                let is_maximized = window.is_maximized().unwrap_or(false);
-                                let is_fullscreen = window.is_fullscreen().unwrap_or(false);
-
-                                settings.x = outer_pos.x;
-                                settings.y = outer_pos.y;
-                                settings.is_maximized = is_maximized;
-                                settings.is_fullscreen = is_fullscreen;
-
-                                if !is_maximized && !is_fullscreen {
-                                    let scale_factor = window.scale_factor().unwrap_or(1.0);
-                                    settings.width = (outer_size.width as f64 / scale_factor) as i32;
-                                    settings.height = (outer_size.height as f64 / scale_factor) as i32;
-                                }
-
-                                let _ = crate::settings::save_settings(&*settings);
-                            }
-                        }
-                    }
-                }
-
-
-                if let Some(state) = app_handle.try_state::<commands::AppState>() {
-                    let db_queue = state.db_queue.clone();
-
-                    api.prevent_close(); // Prevent immediate exit
-                    let (tx, rx) = tokio::sync::oneshot::channel();
-                    db_queue.shutdown(tx);
-
-                    tauri::async_runtime::spawn(async move {
-                        // Wait for maximum 2 seconds for worker thread to drain
-                        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), rx).await;
-                        app_handle.exit(0);
-                    });
-                }
+                api.prevent_close(); // Prevent immediate exit
+                initiate_graceful_shutdown(window.app_handle().clone());
             }
         })
         .setup(move |app| {
@@ -291,16 +310,11 @@ fn main() {
                 tracing::info!(action = "asset_scope_granted", path = ?app_data_dir, "[ASSET_PROTOCOL] Granted asset protocol scope for app data directory.");
             }
 
-            #[cfg(windows)]
-            {
-                if let Ok(user_profile) = std::env::var("USERPROFILE") {
-                    let _ = app.asset_protocol_scope().allow_directory(user_profile, true);
-                }
-            }
-
+            let mut initial_allowed_roots = vec![app_data_dir.clone()];
             if let Ok(settings) = settings::load_settings() {
                 if !settings.last_scanned_path.is_empty() {
                     let _ = app.asset_protocol_scope().allow_directory(&settings.last_scanned_path, true);
+                    initial_allowed_roots.push(std::path::PathBuf::from(&settings.last_scanned_path));
                 }
             }
 
@@ -332,7 +346,8 @@ fn main() {
                 failed_image_syncs: failed_image_sync_queue.clone(),
                 is_scan_cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 is_scan_paused: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        live_playback_time: std::sync::Arc::new(std::sync::RwLock::new(0.0)),
+                live_playback_time: std::sync::Arc::new(std::sync::RwLock::new(0.0)),
+                allowed_roots: commands::AllowedRoots::new(initial_allowed_roots),
             });
             tracing::info!("[APP] ⚙️ AppState successfully managed by Tauri. Thread pool restricted to {}", pool_size);
 
@@ -587,7 +602,7 @@ fn main() {
                             }
                         }
                         "quit" => {
-                            std::process::exit(0);
+                            initiate_graceful_shutdown(app.clone());
                         }
                         _ => {}
                     }
@@ -607,7 +622,7 @@ fn main() {
 
             Ok(())
         })
-        .register_asynchronous_uri_scheme_protocol("watchmark", |_app, request, responder| {
+        .register_asynchronous_uri_scheme_protocol("watchmark", |app_ctx, request, responder| {
             let path = request.uri().path();
             if path.is_empty() {
                 responder.respond(
@@ -625,21 +640,68 @@ fn main() {
                 .to_string();
 
             let safe_path = std::path::PathBuf::from(&decoded_path);
+            let allowed_roots = app_ctx
+                .app_handle()
+                .try_state::<commands::AppState>()
+                .map(|s| s.allowed_roots.clone());
 
             // Clone request headers before moving them into the task
             let range_header = request.headers().get("Range").and_then(|h| h.to_str().ok().map(|s| s.to_string()));
 
             tokio::spawn(async move {
-                if !decoded_path.contains("..") && safe_path.is_absolute() {
+                if safe_path.is_absolute() {
                     if let Ok(real_path) = std::fs::canonicalize(&safe_path) {
+                        let is_in_allowed_root = allowed_roots
+                            .as_ref()
+                            .is_some_and(|roots| roots.is_allowed(&real_path));
+                        if !is_in_allowed_root {
+                            tracing::warn!(
+                                action = "watchmark_protocol_denied",
+                                path = ?real_path,
+                                "Blocked watchmark:// request outside AllowedRoots"
+                            );
+                            responder.respond(
+                                http::Response::builder()
+                                    .status(403)
+                                    .body(Vec::new())
+                                    .unwrap(),
+                            );
+                            return;
+                        }
+
                         if real_path.is_file() {
-                            let mime_type = match real_path.extension().and_then(|e| e.to_str()) {
+                            let ext = real_path
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .map(|e| e.to_ascii_lowercase());
+                            let mime_type = match ext.as_deref() {
                                 Some("png") => "image/png",
                                 Some("jpg") | Some("jpeg") => "image/jpeg",
                                 Some("webp") => "image/webp",
-                                Some("mp4") => "video/mp4",
+                                Some("gif") => "image/gif",
+                                Some("bmp") => "image/bmp",
+                                Some("avif") => "image/avif",
+                                Some("mp4") | Some("m4v") => "video/mp4",
                                 Some("mkv") => "video/x-matroska",
-                                _ => "application/octet-stream",
+                                Some("webm") => "video/webm",
+                                Some("avi") => "video/x-msvideo",
+                                Some("mov") => "video/quicktime",
+                                Some("wmv") => "video/x-ms-wmv",
+                                Some("flv") => "video/x-flv",
+                                _ => {
+                                    tracing::warn!(
+                                        action = "watchmark_protocol_denied_ext",
+                                        path = ?real_path,
+                                        "Blocked watchmark:// request with disallowed extension"
+                                    );
+                                    responder.respond(
+                                        http::Response::builder()
+                                            .status(403)
+                                            .body(Vec::new())
+                                            .unwrap(),
+                                    );
+                                    return;
+                                }
                             };
 
                             if let Ok(metadata) = tokio::fs::metadata(&real_path).await {
