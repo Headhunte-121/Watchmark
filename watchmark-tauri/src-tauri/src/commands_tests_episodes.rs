@@ -11,9 +11,8 @@ static INIT: Once = Once::new();
 
 fn setup_test_db() {
     INIT.call_once(|| {
-        let _ = std::fs::remove_dir_all(crate::db::get_app_data_dir());
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        let _ = std::fs::create_dir_all(crate::db::get_app_data_dir());
+        // Each test run already gets a fresh temporary data folder (see
+        // db::get_app_data_dir), so there is nothing to delete first.
         init_db().unwrap();
     });
 }

@@ -28,6 +28,7 @@ async fn test_one_piece_staggering_simulator() {
         is_scan_cancelled: Arc::new(AtomicBool::new(false)),
         is_scan_paused: Arc::new(AtomicBool::new(false)),
         live_playback_time: std::sync::Arc::new(std::sync::RwLock::new(0.0)),
+        allowed_roots: crate::commands::AllowedRoots::new(Vec::new()),
     };
 
     let start_time = std::time::Instant::now();

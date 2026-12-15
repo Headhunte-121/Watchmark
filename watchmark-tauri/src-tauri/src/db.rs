@@ -17,7 +17,11 @@ pub fn get_app_data_dir() -> PathBuf {
     // recreate this folder. Each test process gets its own temporary folder.
     #[cfg(test)]
     {
-        return std::env::temp_dir().join(format!("watchmark-test-{}", std::process::id()));
+        // The app's startup filesystem guard normally creates the subfolders;
+        // tests skip it, so make sure the database folder exists here.
+        let dir = std::env::temp_dir().join(format!("watchmark-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(dir.join("db"));
+        return dir;
     }
 
     #[allow(unreachable_code)]
@@ -96,10 +100,9 @@ pub fn get_db_connection() -> Result<MutexGuard<'static, Connection>, rusqlite::
         let _ = conn.pragma_update(None, "foreign_keys", "ON");
         let _ = conn.pragma_update(None, "busy_timeout", 5000); // Feature 1.10 busy timeout
 
-        let mutex = Mutex::new(conn);
-        DB_CONNECTION
-            .set(mutex)
-            .map_err(|_| rusqlite::Error::InvalidPath(Default::default()))?;
+        // If another thread initialised the shared connection meanwhile, `set`
+        // fails and our extra connection is simply dropped: use the winner's.
+        let _ = DB_CONNECTION.set(Mutex::new(conn));
         Ok(DB_CONNECTION.get().unwrap().lock().unwrap())
     }
 }

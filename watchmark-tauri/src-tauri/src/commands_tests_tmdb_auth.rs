@@ -30,6 +30,7 @@ async fn test_feature_3_2_api_key_sanitization() {
         is_scan_cancelled: Arc::new(AtomicBool::new(false)),
         is_scan_paused: Arc::new(AtomicBool::new(false)),
         live_playback_time: std::sync::Arc::new(std::sync::RwLock::new(0.0)),
+        allowed_roots: crate::commands::AllowedRoots::new(Vec::new()),
     };
 
     // Note: since validate_tmdb_key requires State, which requires tauri runtime injection,
