@@ -27,7 +27,7 @@ Test builds use a temporary data folder and a separate credential entry, so runn
 
 ### Compile and type checks
 - `cargo check` (Rust) and `npm run build` (TypeScript type check plus production build) run before every commit.
-- GitHub Actions runs both on Windows for pushes and pull requests to `main` and `Tauri`.
+- GitHub Actions runs both on Windows for pushes and pull requests to `main` and `develop`.
 
 ### Not automated yet
 - **No frontend tests** (components, hooks, stores).

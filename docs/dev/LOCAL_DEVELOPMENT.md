@@ -71,7 +71,7 @@ cd src-tauri && cargo check   # Rust compile check
 cd src-tauri && cargo test    # Rust unit tests
 ```
 
-CI on GitHub Actions runs `npm run build` and `cargo check` on Windows for pushes to `main` and `Tauri` and for pull requests into them. It does not run `cargo test`.
+CI on GitHub Actions runs `npm run build` and `cargo check` on Windows for pushes to `main` and `develop` and for pull requests into them. It does not run `cargo test`.
 
 ## Making a release
 

@@ -2,9 +2,9 @@ name: Continuous Integration
 
 on:
   push:
-    branches: [ main, master, Tauri, migrate-to-tauri-react-* ]
+    branches: [ main, develop ]
   pull_request:
-    branches: [ main, master, Tauri ]
+    branches: [ main, develop ]
 
 env:
   CARGO_TERM_COLOR: always

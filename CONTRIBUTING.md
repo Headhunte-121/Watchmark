@@ -90,7 +90,7 @@ npm run build
 1. Fork the repository and create a feature branch off `develop` (`git checkout -b feat/your-feature-name develop`).
 2. Commit your changes with clear, conventional commit messages (`feat:`, `fix:`, `docs:`, `build:`).
 3. Push to your fork and open a Pull Request targeting the **`develop`** branch (active integration).
-4. Stable releases are tested and promoted from `develop` into **`main`** (production/stable) after passing all compiler verification gates and integrity audits.
+4. **Branches:** `develop` is the default branch and gets everyday work and minor/patch releases (1.2.x). **`main`** only moves for major releases, once the changes have run on `develop` for a while.
 5. Fill out the PR template describing your changes, motivation, and verification steps.
 
 Thank you for helping build WatchMark!
