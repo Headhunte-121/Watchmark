@@ -839,6 +839,7 @@ fn main() {
             commands::restore_ignored_groups,
             commands::fetch_unmatched_files,
             commands::fetch_history,
+            commands::fetch_history_overview,
             commands::delete_history_entries,
             commands::clear_history,
             commands::run_scan_directory,

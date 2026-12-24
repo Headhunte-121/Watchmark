@@ -13,10 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * **New episode tags**: posters in the libraries and in Recently Added show how many new, unwatched episodes a title has. A solid green tag (**3 new episodes**) means they're matched to files and ready to play; an outlined tag (**2 aired, no file**) means they've aired but aren't matched to a file yet. An episode counts until you watch it, or for 30 days. This replaces the **New files** tag, which disappeared after 24 hours.
 * **Removed titles stay removed**: titles you remove from the Inbox, one at a time or with **Clear Inbox**, no longer come back on the next scan, and neither do new files for them. The new **Removed** button in the Inbox lists them so you can restore one or all.
 * **Auto-Scan Folder** in **Settings → Scanner**: choose the folder to scan when WatchMark starts. Until you choose one, the last folder you scanned is used.
+* **History calendar**: a month view beside your history shows the poster of what you watched most each day. Click a day to jump to it, however far back it is. Below it are the month's totals and most watched titles; click a title to see only its history. In a narrow window it opens from a **Calendar** button.
+* **Search your history** from the search box at the top while you're on the History tab: by show, movie, episode title or a code like `S1E3`.
+
+### Changed
+* **Watch History has a new look**: several episodes watched in one sitting show as a strip of episode images, and things you only marked as watched take a single quiet line so what you played stands out.
+* Time watched in History no longer counts episodes that were only marked as watched.
 
 ### Fixed
 * **Auto-Scan on Boot** did nothing when it was turned on. It now scans at startup, and tells you only if it found something or couldn't read the folder.
 * Removing a title from the Inbox could be lost if you closed WatchMark within 5 seconds. It's now saved straight away, and **Undo** restores it.
+* Finishing an episode and briefly reopening it made History show it as barely started. It now shows as watched.
+* Returning to History from a title took you back to the top instead of where you were.
 * WatchMark could rarely hit a "database is locked" error while opening its database.
 
 ## [1.2.2] - 2026-12-15

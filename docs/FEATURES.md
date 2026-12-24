@@ -141,12 +141,13 @@ Files the scanner couldn't match are grouped by their guessed show name.
 
 ## Watch history
 
-- A timeline grouped by day: "Today", "Yesterday", weekday names for the last week, then full dates (with the year for older entries). Each day shows how many titles you watched and for how long.
-- Several episodes of the same show watched within 6 hours of each other appear as one **binge session**, labelled with the time of day (Morning, Afternoon, Evening, Late Night) and marked when it crossed midnight. Expand it to see each episode.
-- Each entry shows the time, its state (**Watched**, **Marked as watched**, **Archived**, or how far you got), a play count if you watched it more than once in the session, and how long after airing you watched it.
-- Filter by **All**, **TV Shows** or **Movies**.
-- Remove a single play or a whole session (with a 5-second **Undo**), or **Clear history**. Removing history doesn't change an episode's watched status or resume position.
-- History refreshes after a VLC session ends. If you're scrolled down when that happens, a **New activity** button appears instead of the list jumping.
+- A timeline grouped by day, with the time watched each day. Episodes that were only marked as watched don't count towards it.
+- Several episodes of the same show watched within 6 hours of each other appear as one session, with a strip of episode images in the order you watched them. Expand it to see and play each episode.
+- Each entry shows the time, its state (**Watched**, how far you got, or added from an earlier time), how often you opened it in the session, and how long after airing you watched it. If you opened an episode more than once in a session, the most complete play is shown. Things you only marked as watched take a single line.
+- **Calendar:** each day shows the poster of what you watched most. It follows the timeline as you scroll, and clicking a day jumps to it. Below it are the month's totals and most watched titles; click one to see only its history. In a narrow window it opens from the **Calendar** button.
+- **Search** from the box at the top of the window, by show, movie, episode title or a code such as `S1E3`. Filter by **All**, **TV Shows** or **Movies**. The calendar and totals follow the search and filters.
+- Remove a single play or a whole session (with a 5-second **Undo**), or clear everything with the bin button. Removing history doesn't change an episode's watched status or resume position.
+- History refreshes after a VLC session ends. If you're scrolled down when that happens, a **Show new activity** button appears instead of the list jumping.
 - Times use your system time zone. If it can't be detected, times are shown in UTC and labelled as such.
 
 ---

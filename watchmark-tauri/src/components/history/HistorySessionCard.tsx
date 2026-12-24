@@ -1,10 +1,10 @@
-import { memo, useId, useState } from "react";
+import { memo, useId, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ChevronDown, Moon, Trash2 } from "lucide-react";
+import { Check, ChevronDown, Trash2 } from "lucide-react";
 import { SafeImage } from "../ui/SafeImage";
 import { formatImagePath } from "../../utils/imageFormat";
 import type { HistoryEntry, HistoryGroup } from "./historyTypes";
-import { formatDuration, sessionRange, sessionVibe } from "./historyFormat";
+import { episodeCode, formatDuration, isMarkedOnly, plural, sessionRange, sessionStart } from "./historyFormat";
 import { HistoryEntryRow } from "./HistoryEntryRow";
 
 interface HistorySessionCardProps {
@@ -16,7 +16,14 @@ interface HistorySessionCardProps {
   onRemoveGroup: (group: HistoryGroup) => void;
 }
 
-/** A binge session: several episodes of one show watched in one sitting. */
+const STRIP_SIZE = 5;
+const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6B00]";
+
+/**
+ * Several episodes of one show in one sitting. Played sessions show their
+ * episodes as a strip of stills in the order they were watched; episodes that
+ * were only marked as watched take a single quiet line.
+ */
 export const HistorySessionCard = memo(function HistorySessionCard({
   group,
   launchingId,
@@ -28,76 +35,115 @@ export const HistorySessionCard = memo(function HistorySessionCard({
   const [isOpen, setIsOpen] = useState(false);
   const reduceMotion = useReducedMotion();
   const panelId = useId();
+  const marked = isMarkedOnly(group);
+  // Oldest first, and only what was played: marked episodes are just counted.
+  const played = useMemo(() => group.entries.filter(e => e.watch_state !== "marked").reverse(), [group.entries]);
   const lead = group.entries[0];
   if (!lead) return null;
 
-  const { label: vibe, crossesMidnight } = sessionVibe(group);
-  const thumb = lead.backdrop_path || lead.still_path || lead.poster_path;
+  // Keep one tile free for "+N" when they don't all fit.
+  const strip = played.length > STRIP_SIZE ? played.slice(0, STRIP_SIZE - 1) : played;
+  const hiddenCount = played.length - strip.length;
+  const markedCount = group.entries.length - played.length;
 
   return (
-    <div className={`group/session rounded-xl bg-[#1F222A]/60 border border-[#2A2D35] ${group.is_legacy ? "opacity-70" : ""}`}>
-      <div className="relative flex items-center gap-4 p-3 rounded-xl hover:bg-[#252830] transition-colors">
+    <div className="group/session relative -mx-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.04] transition-colors">
+      <div className="flex items-center gap-2">
         <button
           type="button"
           onClick={() => setIsOpen(o => !o)}
           aria-expanded={isOpen}
           aria-controls={panelId}
-          className="flex flex-1 min-w-0 items-center gap-4 text-left rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6B00]"
+          className={`flex flex-1 min-w-0 items-center gap-4 text-left rounded-lg ${FOCUS}`}
         >
-          <div className="relative w-36 sm:w-44 aspect-video flex-shrink-0 overflow-hidden rounded-lg bg-[#0D0F14] border border-white/5">
-            <SafeImage
-              srcPath={thumb ? formatImagePath(thumb, "w500") : ""}
-              type="backdrop"
-              title={group.show_title}
-              altText=""
-              className="w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-transparent" aria-hidden="true" />
-            <span className="absolute bottom-1.5 left-2 text-[11px] font-bold text-white tabular-nums">
-              {group.episode_count} episodes
-            </span>
-          </div>
-
-          <div className="flex-1 min-w-0">
-            <p className="text-base font-bold text-white truncate group-hover/session:text-[#FF6B00] transition-colors">
-              {group.show_title}
-            </p>
-            <p className="text-sm text-[#A0AEC0] truncate mt-0.5">{sessionRange(group)}</p>
-            <div className="flex items-center gap-2 flex-wrap text-xs text-[#8E929C] mt-1.5">
-              <span className="bg-[#FF6B00]/15 text-[#FF6B00] font-bold px-2 py-0.5 rounded-full border border-[#FF6B00]/25">
-                Binge session
+          <span className="w-[4.5rem] flex-shrink-0 text-sm text-[#8E929C] tabular-nums">
+            {!group.is_legacy && lead.formatted_time}
+          </span>
+          {marked ? (
+            <span className="flex flex-1 min-w-0 items-center gap-2 text-sm text-[#8E929C]">
+              <Check size={14} className="flex-shrink-0" aria-hidden="true" />
+              <span className="truncate text-[#8E929C]">
+                Marked {plural(group.episode_count, "episode")} of <span className="text-[#C5CAD3]">{group.show_title}</span> as watched
               </span>
-              {!group.is_legacy && (
-                <span className="flex items-center gap-1">
-                  {vibe}
-                  {crossesMidnight && <Moon size={12} aria-label="Crossed midnight" />}
-                </span>
-              )}
-              <span aria-hidden="true" className="opacity-40">•</span>
-              <span className="tabular-nums">{formatDuration(group.watched_minutes)}</span>
-            </div>
-          </div>
-
-          <motion.span
-            animate={{ rotate: isOpen ? 180 : 0 }}
-            transition={{ duration: reduceMotion ? 0 : 0.2 }}
-            className="flex-shrink-0 text-white/50"
-            aria-hidden="true"
-          >
-            <ChevronDown size={22} />
-          </motion.span>
+            </span>
+          ) : (
+            <span className="flex-1 min-w-0">
+              <span className="flex items-baseline justify-between gap-4">
+                <span className="text-base font-bold text-white truncate">{group.show_title}</span>
+                <span className="flex-shrink-0 text-sm text-[#A0AEC0] tabular-nums">{formatDuration(group.watched_minutes)}</span>
+              </span>
+              <span className="block text-sm text-[#A0AEC0] truncate mt-0.5">
+                {plural(played.length, "episode")}, {sessionRange(played)}
+                {!group.is_legacy && <span className="text-[#8E929C]">, from {sessionStart(group)}</span>}
+                {markedCount > 0 && <span className="text-[#8E929C]">, {markedCount} more marked as watched</span>}
+              </span>
+            </span>
+          )}
         </button>
 
         <button
           type="button"
           onClick={() => onRemoveGroup(group)}
-          className="w-9 h-9 flex-shrink-0 rounded-full flex items-center justify-center text-white/40 hover:text-red-400 hover:bg-red-500/10 opacity-0 group-hover/session:opacity-100 focus-visible:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6B00] transition-all"
-          aria-label={`Remove this ${group.show_title} session from history`}
-          title="Remove session from history"
+          className={`w-9 h-9 flex-shrink-0 rounded-full flex items-center justify-center text-white/40 hover:text-red-400 hover:bg-red-500/10 opacity-0 group-hover/session:opacity-100 focus-visible:opacity-100 transition ${FOCUS}`}
+          aria-label={`Remove these ${group.show_title} episodes from history`}
+          title="Remove all of these from history"
         >
           <Trash2 size={16} aria-hidden="true" />
         </button>
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden="true"
+          onClick={() => setIsOpen(o => !o)}
+          className="w-10 h-10 flex-shrink-0 flex items-center justify-center text-white/50 hover:text-white"
+        >
+          <ChevronDown size={20} className={`transition-transform ${isOpen ? "rotate-180" : ""}`} />
+        </button>
       </div>
+
+      {!marked && !isOpen && (
+        <ul className="mt-2.5 ml-[5.5rem] grid grid-cols-5 gap-2">
+          {strip.map(entry => (
+            <li key={entry.hist_id}>
+              <button
+                type="button"
+                onClick={() => onOpen(entry)}
+                title={`${episodeCode(entry)}  ${entry.ep_title || `Episode ${entry.ep_num}`}, ${entry.formatted_time}`}
+                aria-label={`Open ${group.show_title}, ${episodeCode(entry)}`}
+                className={`group/still relative block w-full aspect-video overflow-hidden rounded-md bg-[#1F222A] ${FOCUS}`}
+              >
+                <SafeImage
+                  srcPath={entry.still_path || entry.backdrop_path ? formatImagePath(entry.still_path || entry.backdrop_path, "w300") : ""}
+                  type="backdrop"
+                  title=""
+                  altText=""
+                  loading="lazy"
+                  className="w-full h-full object-cover transition-opacity group-hover/still:opacity-80"
+                />
+                <span className="absolute z-20 inset-x-0 bottom-0 h-3/5 bg-gradient-to-t from-black/80 to-transparent" aria-hidden="true" />
+                <span className="absolute z-20 left-2 bottom-1 text-xs font-bold text-white tabular-nums">
+                  {entry.season_num === 0 ? "Special" : `E${entry.ep_num}`}
+                </span>
+                {entry.watch_state === "partial" && entry.progress_percent > 0 && (
+                  <span className="absolute z-20 bottom-0 left-0 h-0.5 bg-[#FF6B00]" style={{ width: `${entry.progress_percent}%` }} aria-hidden="true" />
+                )}
+              </button>
+            </li>
+          ))}
+          {hiddenCount > 0 && (
+            <li>
+              <button
+                type="button"
+                onClick={() => setIsOpen(true)}
+                aria-label={`Show all ${group.episode_count} episodes`}
+                className={`block w-full aspect-video rounded-md bg-white/[0.06] hover:bg-white/10 text-sm font-bold text-white tabular-nums transition-colors ${FOCUS}`}
+              >
+                +{hiddenCount}
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
 
       <AnimatePresence initial={false}>
         {isOpen && (
@@ -106,15 +152,15 @@ export const HistorySessionCard = memo(function HistorySessionCard({
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: reduceMotion ? 0 : 0.25, ease: "easeInOut" }}
-            className="overflow-hidden"
+            transition={{ duration: reduceMotion ? 0 : 0.22, ease: "easeOut" }}
+            className="overflow-hidden -mx-3"
           >
-            <div className="px-3 pb-3 pt-1 border-t border-white/5 flex flex-col gap-1">
+            <div className="pt-2 px-6">
               {group.entries.map(entry => (
                 <HistoryEntryRow
                   key={entry.hist_id}
                   entry={entry}
-                  variant="nested"
+                  nested
                   isLaunching={launchingId === entry.episode_id}
                   onOpen={onOpen}
                   onPlay={onPlay}

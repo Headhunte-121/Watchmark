@@ -294,6 +294,9 @@ function App() {
     return null; // or a simple spinner
   }
 
+  // On the History tab the header search box searches history.
+  const isSearchingHistory = currentView === "history" && !selectedMediaId;
+
   const navItems = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     { id: "tv", label: "TV Shows", icon: Tv },
@@ -321,7 +324,8 @@ function App() {
       }
 
       // 13.1 Dedicated 'History' sidebar routing tab View Reset command
-      if (view === "history") {
+      // (kept when coming back from a title opened in History)
+      if (view === "history" && currentView !== "history") {
           setGlobalSearchQuery("");
       }
 
@@ -533,7 +537,7 @@ function App() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (currentView !== "search") {
+              if (currentView !== "search" && !isSearchingHistory) {
                 handleNav("search");
               }
             }}
@@ -543,7 +547,7 @@ function App() {
               <Icon icon={Search} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 w-4 h-4" />
               <input
                 type="text"
-                placeholder="Quick Search..."
+                placeholder={isSearchingHistory ? "Search your history" : "Quick Search..."}
                 value={globalSearchQuery}
                 onChange={(e) => setGlobalSearchQuery(e.target.value)}
                 id="global-search-input"
@@ -586,7 +590,7 @@ function App() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (currentView !== "search") {
+              if (currentView !== "search" && !isSearchingHistory) {
                 handleNav("search");
               }
             }}
@@ -596,7 +600,7 @@ function App() {
               <Icon icon={Search} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 w-4 h-4" />
               <input
                 type="text"
-                placeholder="Quick Search..."
+                placeholder={isSearchingHistory ? "Search your history" : "Quick Search..."}
                 value={globalSearchQuery}
                 onChange={(e) => setGlobalSearchQuery(e.target.value)}
                 id="global-search-input-mobile"
@@ -653,7 +657,12 @@ function App() {
                   {currentView === "movies" && <Library type="Movie" onMediaSelect={(id: number) => handleNav("movies", id)} refreshTrigger={refreshTrigger} searchQuery={globalSearchQuery} />}
                   {currentView === "search" && <SearchTMDB initialQuery={globalSearchQuery} onMediaSelect={(id: number) => handleNav("search", id)} />}
                   {currentView === "inbox" && <InboxView onMatch={() => setRefreshTrigger(prev => prev + 1)} />}
-                  {currentView === "history" && <History onNavigateToMedia={(id: number, seasonNum?: number) => handleNav("history", id, seasonNum)} />}
+                  {currentView === "history" && <History
+                    onNavigateToMedia={(id: number, seasonNum?: number) => handleNav("history", id, seasonNum)}
+                    searchQuery={globalSearchQuery}
+                    onClearSearch={() => setGlobalSearchQuery("")}
+                    onSearchTmdb={() => handleNav("search")}
+                  />}
                   {currentView === "settings" && <SettingsView setIsDirty={setIsSettingsDirty} setSaveCallback={setSaveSettingsCallback} />}
                 </ErrorBoundary>
               </motion.div>

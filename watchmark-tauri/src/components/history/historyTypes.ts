@@ -23,6 +23,8 @@ export interface HistoryEntry {
   is_utc_fallback: boolean;
   is_legacy: boolean;
   watch_state: WatchState;
+  /** Minutes played; 0 if only marked as watched. */
+  watched_minutes: number;
   progress_percent: number;
   pause_count: number;
   /** Current resume position of the episode in seconds (not of this play). */
@@ -72,9 +74,30 @@ export interface HistoryPage {
   has_more: boolean;
 }
 
+/** Which plays the tab shows. The timeline and the calendar always share it. */
+export interface HistoryQuery {
+  filter: HistoryFilter;
+  /** Show one title only. */
+  media: { id: number; title: string } | null;
+  search: string;
+}
+
+/** Mirrors the payload produced by `fetch_history_overview`. Newest day first. */
+export interface HistoryOverview {
+  days: HistoryOverviewDay[];
+  titles: Record<string, { title: string; media_type: string; poster_path: string }>;
+}
+
+export interface HistoryOverviewDay {
+  date: string;
+  /** `episode_ids` has one item per play, so an episode can repeat. */
+  titles: { media_id: number; minutes: number; episode_ids: number[]; marked: number }[];
+}
+
 /** View state kept in the app store so returning to the tab is instant. */
 export interface HistorySnapshot {
-  filter: HistoryFilter;
+  query: HistoryQuery;
+  overview: HistoryOverview | null;
   groups: HistoryGroup[];
   cursor: HistoryCursor | null;
   hasMore: boolean;

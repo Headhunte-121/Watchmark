@@ -2974,6 +2974,9 @@ const HISTORY_DEFAULT_PAGE_SIZE: u32 = 40;
 const HISTORY_MAX_PAGE_SIZE: u32 = 200;
 /// Extra rows a page may read past its size to finish the session in progress.
 const HISTORY_MAX_BLOCK_EXTENSION: u32 = 500;
+/// Most rows a jump to an older day loads at once.
+const HISTORY_MAX_JUMP_ROWS: u32 = 50_000;
+const HISTORY_MAX_SEARCH_WORDS: usize = 8;
 const HISTORY_COMPLETION_THRESHOLD: f64 = 0.9;
 const HISTORY_MAX_DELETE_BATCH: usize = 5000;
 
@@ -3055,12 +3058,24 @@ impl HistoryRow {
         }
     }
 
-    /// Minutes of this title actually watched in this play.
+    /// Minutes of this title played. Marking something as watched isn't
+    /// watching it, so that counts as nothing.
     fn watched_minutes(&self) -> i64 {
         match self.watch_state() {
             "partial" => (self.runtime as f64 * self.completion_ratio).round() as i64,
+            "marked" => 0,
             _ => self.runtime,
         }
+    }
+
+    /// Orders repeat plays of one episode by how much they say about it.
+    fn play_rank(&self) -> (u8, i64) {
+        let state = match self.watch_state() {
+            "completed" | "archived" => 2,
+            "partial" => 1,
+            _ => 0,
+        };
+        (state, (self.completion_ratio * 1000.0) as i64)
     }
 }
 
@@ -3138,6 +3153,7 @@ fn history_entry_json(
         "is_utc_fallback": is_utc_fallback,
         "is_legacy": row.is_legacy,
         "watch_state": state,
+        "watched_minutes": row.watched_minutes(),
         "progress_percent": progress_percent,
         "pause_count": row.pause_count,
         "resume_position": row.resume_position,
@@ -3162,33 +3178,43 @@ fn history_entry_json(
     })
 }
 
-/// Collapses a session (newest first) into one card. Repeat plays of the same
-/// episode are merged into a single entry that keeps every underlying history id.
+/// Merges repeat plays of the same episode within a session, newest first.
+/// Each episode is represented by its most complete play, so reopening a
+/// finished episode for a moment doesn't turn it back into a partial one.
+fn history_merge_episodes(block: &[HistoryRow]) -> Vec<(&HistoryRow, Vec<i64>)> {
+    let mut merged: Vec<(&HistoryRow, Vec<i64>)> = Vec::new();
+    let mut index: HashMap<i64, usize> = HashMap::new();
+    for row in block {
+        match index.get(&row.episode_id) {
+            Some(&i) => {
+                let (best, ids) = &mut merged[i];
+                ids.push(row.hist_id);
+                if row.play_rank() > best.play_rank() {
+                    *best = row;
+                }
+            }
+            None => {
+                index.insert(row.episode_id, merged.len());
+                merged.push((row, vec![row.hist_id]));
+            }
+        }
+    }
+    merged
+}
+
+/// Collapses a session (newest first) into one card. Merged entries keep every
+/// underlying history id.
 fn history_block_json(
     block: &[HistoryRow],
     tz: Option<chrono_tz::Tz>,
     images: &HistoryImageConfig,
 ) -> Value {
-    let mut order: Vec<i64> = Vec::new();
-    let mut by_episode: HashMap<i64, (usize, Vec<i64>)> = HashMap::new();
-    for (idx, row) in block.iter().enumerate() {
-        match by_episode.get_mut(&row.episode_id) {
-            Some((_, ids)) => ids.push(row.hist_id),
-            None => {
-                order.push(row.episode_id);
-                by_episode.insert(row.episode_id, (idx, vec![row.hist_id]));
-            }
-        }
-    }
-
-    let mut entries = Vec::with_capacity(order.len());
-    let mut watched_minutes = 0i64;
-    for episode_id in &order {
-        let (idx, ids) = &by_episode[episode_id];
-        let row = &block[*idx];
-        watched_minutes += row.watched_minutes();
-        entries.push(history_entry_json(row, ids, ids.len(), tz, images));
-    }
+    let merged = history_merge_episodes(block);
+    let watched_minutes: i64 = merged.iter().map(|(row, _)| row.watched_minutes()).sum();
+    let entries: Vec<Value> = merged
+        .iter()
+        .map(|(row, ids)| history_entry_json(row, ids, ids.len(), tz, images))
+        .collect();
 
     let newest = &block[0];
     let oldest = &block[block.len() - 1];
@@ -3201,7 +3227,7 @@ fn history_block_json(
         "media_type": newest.media_type,
         "show_title": newest.show_title,
         "is_legacy": newest.is_legacy,
-        "date_key": entries[0]["date_key"],
+        "date_key": history_localize(newest.timestamp, tz).0,
         "start_ts": oldest.timestamp,
         "end_ts": newest.timestamp,
         "watched_minutes": watched_minutes,
@@ -3211,6 +3237,204 @@ fn history_block_json(
     })
 }
 
+/// Which plays to show: a media type, a single title and search words, all
+/// optional. Shared by the timeline and its overview so they always agree.
+struct HistoryQuery {
+    media_type: Option<String>,
+    media_id: Option<i64>,
+    /// Escaped `LIKE` patterns; a play has to match every one.
+    words: Vec<String>,
+}
+
+impl HistoryQuery {
+    fn new(
+        media_type: Option<String>,
+        media_id: Option<i64>,
+        search: Option<String>,
+    ) -> Result<Self, AppError> {
+        let media_type = match media_type.as_deref().map(str::trim) {
+            None | Some("") | Some("All") => None,
+            Some("TV") => Some("TV".to_string()),
+            Some("Movie") | Some("Movies") => Some("Movie".to_string()),
+            Some(other) => {
+                return Err(AppError::Custom(format!(
+                    "Invalid history filter '{}'. Expected All, TV or Movie.",
+                    other
+                )))
+            }
+        };
+        let words = search
+            .unwrap_or_default()
+            .split_whitespace()
+            .take(HISTORY_MAX_SEARCH_WORDS)
+            .map(|word| {
+                let escaped = word
+                    .replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_");
+                format!("%{}%", escaped)
+            })
+            .collect();
+        Ok(HistoryQuery { media_type, media_id, words })
+    }
+
+    /// The matching plays, newest first, starting after `cursor`.
+    fn to_sql(&self, cursor: Option<HistoryCursor>, limit: Option<u32>) -> (String, Vec<Box<dyn rusqlite::ToSql>>) {
+        let mut sql = String::from(
+            "SELECT h.id, h.timestamp, h.session_id, h.is_legacy, h.start_time, h.pause_count, h.completion_ratio,
+                    e.id, e.season_num, e.ep_num, e.title, e.still_path, e.air_date, e.runtime, e.last_position,
+                    m.id, m.title, m.poster_path, m.backdrop_path, m.type,
+                    (SELECT lf.file_path FROM Local_Files lf WHERE lf.episode_id = e.id LIMIT 1)
+             FROM History h
+             JOIN Episodes e ON h.episode_id = e.id
+             JOIN Media m ON e.media_id = m.id
+             WHERE 1 = 1",
+        );
+        let mut args: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+        if let Some(c) = cursor {
+            sql.push_str(" AND (h.timestamp < ? OR (h.timestamp = ? AND h.id < ?))");
+            args.push(Box::new(c.timestamp));
+            args.push(Box::new(c.timestamp));
+            args.push(Box::new(c.id));
+        }
+        if let Some(media_type) = &self.media_type {
+            sql.push_str(" AND m.type = ?");
+            args.push(Box::new(media_type.clone()));
+        }
+        if let Some(media_id) = self.media_id {
+            sql.push_str(" AND m.id = ?");
+            args.push(Box::new(media_id));
+        }
+        for word in &self.words {
+            // Episodes can also be found by code: "s1e3" or "s01e03".
+            sql.push_str(
+                " AND (m.title LIKE ? ESCAPE '\\' OR (m.type = 'TV' AND
+                    (COALESCE(e.title, '') || ' ' || printf('s%de%d s%02de%02d', e.season_num, e.ep_num, e.season_num, e.ep_num)) LIKE ? ESCAPE '\\'))",
+            );
+            args.push(Box::new(word.clone()));
+            args.push(Box::new(word.clone()));
+        }
+        sql.push_str(" ORDER BY h.timestamp DESC, h.id DESC");
+        if let Some(limit) = limit {
+            sql.push_str(" LIMIT ?");
+            args.push(Box::new(limit));
+        }
+        (sql, args)
+    }
+}
+
+fn history_timezone() -> Option<chrono_tz::Tz> {
+    iana_time_zone::get_timezone().ok().and_then(|name| name.parse().ok())
+}
+
+/// Everything the History calendar needs, per local day: what was watched and
+/// for how long. Uses the timeline's own sessions, so a session that runs past
+/// midnight is on the same day in both.
+#[tauri::command]
+#[tracing::instrument(level = "debug", skip(state))]
+pub async fn fetch_history_overview(
+    media_type: Option<String>,
+    media_id: Option<i64>,
+    search: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<Value, AppError> {
+    let query = HistoryQuery::new(media_type, media_id, search)?;
+    let _permit = state
+        .read_semaphore
+        .acquire()
+        .await
+        .map_err(|_| AppError::Custom("History reader is shutting down".to_string()))?;
+    let high_performance_mode = state
+        .settings
+        .read()
+        .map(|s| s.high_performance_mode)
+        .unwrap_or(false);
+
+    tokio::task::spawn_blocking(move || {
+        handle_panic(std::panic::AssertUnwindSafe(|| {
+            #[derive(Default)]
+            struct DayTitle {
+                minutes: i64,
+                /// Episodes played, once per session.
+                episode_ids: Vec<i64>,
+                marked: u32,
+            }
+
+            let conn = crate::db::get_readonly_connection()?;
+            let tz = history_timezone();
+            let mut titles = serde_json::Map::new();
+            // Newest day first, and within a day the most recently watched title first.
+            let mut days: Vec<(String, Vec<(i64, DayTitle)>)> = Vec::new();
+
+            let mut add_block = |block: &[HistoryRow]| {
+                let newest = &block[0];
+                let date = history_localize(newest.timestamp, tz).0;
+                if days.last().map_or(true, |(d, _)| *d != date) {
+                    days.push((date, Vec::new()));
+                }
+                let day = &mut days.last_mut().unwrap().1;
+                let pos = day.iter().position(|(id, _)| *id == newest.media_id).unwrap_or_else(|| {
+                    day.push((newest.media_id, DayTitle::default()));
+                    day.len() - 1
+                });
+                for (row, _) in history_merge_episodes(block) {
+                    let title = &mut day[pos].1;
+                    title.minutes += row.watched_minutes();
+                    if row.watch_state() == "marked" {
+                        title.marked += 1;
+                    } else {
+                        title.episode_ids.push(row.episode_id);
+                    }
+                }
+                titles.entry(newest.media_id.to_string()).or_insert_with(|| {
+                    json!({
+                        "title": newest.show_title,
+                        "media_type": newest.media_type,
+                        "poster_path": crate::tmdb::resolve_local_poster_path(&newest.raw_poster_path, "w500", high_performance_mode)
+                            .unwrap_or_else(|| newest.raw_poster_path.clone()),
+                    })
+                });
+            };
+
+            let (sql, args) = query.to_sql(None, None);
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query(rusqlite::params_from_iter(args.iter().map(|a| a.as_ref())))?;
+            let mut block: Vec<HistoryRow> = Vec::new();
+            while let Some(raw) = rows.next()? {
+                let Ok(row) = HistoryRow::from_row(raw) else { continue };
+                if block.last().is_some_and(|prev| !history_should_group(prev, &row)) {
+                    add_block(&block);
+                    block.clear();
+                }
+                block.push(row);
+            }
+            if !block.is_empty() {
+                add_block(&block);
+            }
+
+            let days: Vec<Value> = days
+                .into_iter()
+                .map(|(date, titles)| {
+                    json!({
+                        "date": date,
+                        "titles": titles.into_iter().map(|(media_id, t)| json!({
+                            "media_id": media_id,
+                            "minutes": t.minutes,
+                            "episode_ids": t.episode_ids,
+                            "marked": t.marked,
+                        })).collect::<Vec<_>>(),
+                    })
+                })
+                .collect();
+            Ok(json!({ "days": days, "titles": titles }))
+        }))
+    })
+    .await
+    .unwrap_or_else(|_| Err(AppError::Custom("History task panicked".to_string())))
+}
+
+/// One page of the timeline. With `until_ts` the page instead runs all the way
+/// back to that time, which is how the calendar jumps to an older day.
 #[tauri::command]
 #[tracing::instrument(level = "debug", skip(app, state))]
 pub async fn fetch_history(
@@ -3218,20 +3442,13 @@ pub async fn fetch_history(
     cursor: Option<HistoryCursor>,
     page_size: Option<u32>,
     media_type: Option<String>,
+    media_id: Option<i64>,
+    search: Option<String>,
+    until_ts: Option<i64>,
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<Value, AppError> {
-    let media_type_filter = match media_type.as_deref().map(str::trim) {
-        None | Some("") | Some("All") => None,
-        Some("TV") => Some("TV".to_string()),
-        Some("Movie") | Some("Movies") => Some("Movie".to_string()),
-        Some(other) => {
-            return Err(AppError::Custom(format!(
-                "Invalid history filter '{}'. Expected All, TV or Movie.",
-                other
-            )))
-        }
-    };
+    let query = HistoryQuery::new(media_type, media_id, search)?;
     let limit = page_size
         .unwrap_or(HISTORY_DEFAULT_PAGE_SIZE)
         .clamp(1, HISTORY_MAX_PAGE_SIZE);
@@ -3266,31 +3483,15 @@ pub async fn fetch_history(
     let result = tokio::task::spawn_blocking(move || {
         handle_panic(std::panic::AssertUnwindSafe(|| {
             let conn = crate::db::get_readonly_connection()?;
-            let tz: Option<chrono_tz::Tz> = iana_time_zone::get_timezone()
-                .ok()
-                .and_then(|name| name.parse().ok());
+            let tz = history_timezone();
 
-            let fetch_cap = limit + HISTORY_MAX_BLOCK_EXTENSION;
-            let mut stmt = conn.prepare_cached(
-                "SELECT h.id, h.timestamp, h.session_id, h.is_legacy, h.start_time, h.pause_count, h.completion_ratio,
-                        e.id, e.season_num, e.ep_num, e.title, e.still_path, e.air_date, e.runtime, e.last_position,
-                        m.id, m.title, m.poster_path, m.backdrop_path, m.type,
-                        (SELECT lf.file_path FROM Local_Files lf WHERE lf.episode_id = e.id LIMIT 1)
-                 FROM History h
-                 JOIN Episodes e ON h.episode_id = e.id
-                 JOIN Media m ON e.media_id = m.id
-                 WHERE (?1 IS NULL OR h.timestamp < ?1 OR (h.timestamp = ?1 AND h.id < ?2))
-                   AND (?3 IS NULL OR m.type = ?3)
-                 ORDER BY h.timestamp DESC, h.id DESC
-                 LIMIT ?4",
-            )?;
-
-            let mut rows = stmt.query(params![
-                cursor.map(|c| c.timestamp),
-                cursor.map(|c| c.id).unwrap_or(i64::MAX),
-                media_type_filter,
-                fetch_cap + 1,
-            ])?;
+            let fetch_cap = match until_ts {
+                Some(_) => HISTORY_MAX_JUMP_ROWS,
+                None => limit + HISTORY_MAX_BLOCK_EXTENSION,
+            };
+            let (sql, args) = query.to_sql(cursor, Some(fetch_cap + 1));
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query(rusqlite::params_from_iter(args.iter().map(|a| a.as_ref())))?;
 
             let mut groups: Vec<Value> = Vec::new();
             let mut block: Vec<HistoryRow> = Vec::new();
@@ -3316,7 +3517,8 @@ pub async fn fetch_history(
                     .last()
                     .map_or(false, |prev| history_should_group(prev, &row));
 
-                if consumed >= fetch_cap || (consumed >= limit && !joins_block) {
+                let page_full = consumed >= limit && until_ts.map_or(true, |t| row.timestamp < t);
+                if consumed >= fetch_cap || (page_full && !joins_block) {
                     has_more = true;
                     break;
                 }
