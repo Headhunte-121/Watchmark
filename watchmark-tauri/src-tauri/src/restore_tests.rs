@@ -1,10 +1,5 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 #[cfg(test)]
-mod tests_feature_25_3 {
+mod restore {
     use crate::commands::validate_and_stage_restore;
     use crate::execute_cold_swap;
     use std::fs;

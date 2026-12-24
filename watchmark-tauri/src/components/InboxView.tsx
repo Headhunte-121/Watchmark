@@ -50,7 +50,6 @@ export default function InboxView({ onMatch }: any) {
 
   // Handle Input Changes for Manual Mapping
   const updateInput = (filePath: string, key: 's' | 'e', value: string) => {
-    // Restrict strictly to digits
     if (!/^\d*$/.test(value)) return;
     setManualInputs(prev => ({
       ...prev,
@@ -208,7 +207,7 @@ export default function InboxView({ onMatch }: any) {
     toast.info(`Fetching episode data for ${item.title}...`, { duration: 3000 });
 
     try {
-      // Use add_to_tracker but DO NOT map unmatched files yet
+      // Adds the item to the tracker without mapping unmatched files.
       await asyncInvoke("add_to_tracker", {
         tmdbId: item.tmdb_id,
         mediaType: item.type,

@@ -44,12 +44,9 @@ export function formatImagePath(path: string | null | undefined, size: string = 
     // This prevents 403 Forbidden errors caused by double-encoded '%5C' in URI schemes.
     cleanPath = cleanPath.replace(/\\/g, '/');
 
-    // Convert to Tauri Asset URL (e.g. http://asset.localhost/...)
     return convertFileSrc(cleanPath);
   }
 
-  // 4. Otherwise, it's a raw TMDB path
-  // Ensure it starts with a slash
   const tmdbPath = cleanPath.startsWith('/') ? cleanPath : `/${cleanPath}`;
   return `https://image.tmdb.org/t/p/${size}${tmdbPath}`;
 }

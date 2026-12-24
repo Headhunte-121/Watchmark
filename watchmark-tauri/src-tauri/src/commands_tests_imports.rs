@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 use crate::commands::AppState;
 use crate::task_queue::DbTaskQueue;
 use std::collections::HashMap;
@@ -11,7 +6,7 @@ use std::sync::{Arc, RwLock};
 use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
-async fn test_one_piece_staggering_simulator() {
+async fn test_long_show_requests_are_staggered() {
     // Simulate a fetch loop for 20 seasons, ensure logic doesn't burst
     let _state = AppState {
         settings: Arc::new(RwLock::new(crate::models::Settings::default())),
@@ -27,7 +22,6 @@ async fn test_one_piece_staggering_simulator() {
         failed_image_syncs: Arc::new(RwLock::new(std::collections::HashSet::new())),
         is_scan_cancelled: Arc::new(AtomicBool::new(false)),
         is_scan_paused: Arc::new(AtomicBool::new(false)),
-        live_playback_time: std::sync::Arc::new(std::sync::RwLock::new(0.0)),
         allowed_roots: crate::commands::AllowedRoots::new(Vec::new()),
     };
 
@@ -38,7 +32,6 @@ async fn test_one_piece_staggering_simulator() {
         if i > 0 {
             tokio::time::sleep(tokio::time::Duration::from_millis(250)).await;
         }
-        // Mock fetch
         tokio::task::yield_now().await;
     }
 
@@ -63,7 +56,7 @@ async fn test_rate_limit_backoff_logic() {
 }
 
 #[tokio::test]
-async fn test_add_remove_sprint_cancellation() {
+async fn test_deleting_a_show_cancels_its_import() {
     let cancel_tokens: Arc<RwLock<HashMap<String, CancellationToken>>> =
         Arc::new(RwLock::new(HashMap::new()));
     let media_id = 999;
@@ -74,7 +67,6 @@ async fn test_add_remove_sprint_cancellation() {
         tokens.insert(media_id.to_string(), token.clone());
     }
 
-    // Simulate delete command
     {
         let mut tokens = cancel_tokens.write().unwrap();
         if let Some(t) = tokens.remove(&media_id.to_string()) {

@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 use crate::db::{get_db_connection, get_readonly_connection};
 use crate::error::AppError;
 use crate::settings::{load_settings, save_settings};

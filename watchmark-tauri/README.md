@@ -9,16 +9,17 @@ For full user documentation, feature overviews, and architecture diagrams, see t
 ## 🛠 Directory Layout
 
 * **`src/`**: React 19 + TypeScript frontend.
-  * `components/`: UI views (`Dashboard`, `Library`, `MediaDetails`, `History`, `BingeBlock`, `InboxView`, `SearchTMDB`, `SettingsView`).
-  * `components/ui/`: Atomic UI widgets (`VirtualPoster`, `SafeImage`, `Modal`, `StarRating`).
+  * `components/`: UI views (`Dashboard`, `Library`, `MediaDetails`, `History`, `InboxView`, `SearchTMDB`, `SettingsView`).
+  * `components/ui/`: Atomic UI widgets (`VirtualPoster`, `SafeImage`, `Modal`, `StarRating`, badges).
   * `hooks/`: Custom React hooks (`useAsyncInvoke`, `useHorizontalScroll`).
   * `store/`: Zustand state management (`useAppStore`, `useTaskStore`, `uiStore`).
-  * `utils/`: Path utilities, date formatting, and Sonner toast bridges.
+  * `utils/`: Paths, dates, images, logging and toasts.
 * **`src-tauri/`**: Pure Rust backend.
   * `src/main.rs`: Application lifecycle, window management, system tray, and custom URI streaming protocol (`watchmark://`).
   * `src/commands.rs`: Tauri IPC command definitions.
-  * `src/db.rs`: SQLite connection pooling, migrations, and relational queries.
-  * `src/vlc.rs`: Tokio async VLC process launcher and HTTP telemetry polling.
+  * `src/db.rs`: SQLite connection, schema and migrations.
+  * `src/vlc.rs`: Starts VLC and follows playback over its HTTP interface.
+  * `src/play_meter.rs`: Measures actual watching time.
   * `src/scanner.rs`: Recursive file scanner with regex matching.
   * `src/tmdb.rs`: TMDB API v3 async client with caching.
   * `src/settings.rs`: JSON preferences and OS Credential Manager (Keyring).

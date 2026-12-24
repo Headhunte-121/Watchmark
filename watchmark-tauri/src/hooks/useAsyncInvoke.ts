@@ -1,4 +1,5 @@
-/* WATCHMARK STANDARD PATTERN: All asynchronous data commands MUST implement requestId for cancellation support and pagination (page/limit) for UI performance. Follow this signature for all future connections to maintain Phase 1 & 2 integrity. */
+/* Asynchronous data commands implement requestId for cancellation support and pagination
+   for UI performance. */
 
 import { useRef, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';

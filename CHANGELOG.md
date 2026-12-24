@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+* **Library that can't be loaded**: if reading your TV shows or movies fails, the page now says so and offers **Try again**, instead of claiming your library is empty.
+* **Advanced Logging Control**: the log level you pick for a single module in Settings now takes effect. Before, only the overall level did.
+* **Shortcut already in use**: when another program is using `Ctrl+Shift+S` or `Ctrl+Shift+H`, the notification now says so in plain words.
+* The magnifier icon in the search box is visible again.
+* Settings now shows the credit that TMDB asks apps to display.
+
 ## [1.2.4] - 2026-12-24
 
 ### Added

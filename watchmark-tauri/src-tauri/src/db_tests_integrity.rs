@@ -1,10 +1,5 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 #[cfg(test)]
-mod tests_feature_5_12 {
+mod empty_library {
 
     use rusqlite::Connection;
 
@@ -24,7 +19,7 @@ mod tests_feature_5_12 {
 }
 
 #[cfg(test)]
-mod tests_feature_5_14_pro {
+mod cascades {
     use rusqlite::{params, Connection};
     use std::time::Instant;
 
@@ -70,7 +65,7 @@ mod tests_feature_5_14_pro {
     }
 
     #[test]
-    fn test_forgetful_connection() {
+    fn test_foreign_keys_are_enabled() {
         // A manual connection without PRAGMA foreign_keys = ON should fail to cascade.
         // For in-memory, foreign_keys is OFF by default
         let conn = Connection::open_in_memory().unwrap();
@@ -91,12 +86,8 @@ mod tests_feature_5_14_pro {
         let child_count: i32 = conn
             .query_row("SELECT COUNT(*) FROM Child", [], |r| r.get(0))
             .unwrap();
-        // When using in-memory with sqlite versions > 3.3x, sometimes foreign_keys defaults differ,
-        // but regardless we verify it correctly drops or doesn't drop.
-        // If it cascades, count is 0. If it doesn't, count is 1.
-        // Actually, we don't care if it's 1 or 0 in the negative test as long as we explicitly prove
-        // the positive test later enforces it via `PRAGMA foreign_keys = ON`.
-        // To avoid test flakiness due to sqlite versions defaulting differently:
+        // The child count may be 0 or 1 depending on SQLite version defaults. The positive test
+        // later enforces cascade behavior via PRAGMA foreign_keys = ON.
         let _ = child_count; // Just execute the query without asserting the inverse state.
 
         // Clean up the orphaned child
@@ -121,8 +112,7 @@ mod tests_feature_5_14_pro {
             "Cascade succeeded with PRAGMA foreign_keys = ON."
         );
 
-        // Ensure that our app's connection logic returns 1 for PRAGMA foreign_keys
-        // We will test `crate::db::get_db_connection()` here actually, instead of the dummy in-memory
+        // Verify that the app connection returns 1 for PRAGMA foreign_keys.
         let app_conn = crate::db::get_db_connection().unwrap();
         let pragma_val: i32 = app_conn
             .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
@@ -187,7 +177,7 @@ mod tests_feature_5_14_pro {
     }
 
     #[test]
-    fn test_binge_king_stress() {
+    fn test_large_cascade() {
         let mut conn = setup_test_db();
 
         conn.execute(

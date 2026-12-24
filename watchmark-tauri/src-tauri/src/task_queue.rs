@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 use rusqlite::{params, Connection};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{mpsc, Arc, MutexGuard};
@@ -139,14 +134,12 @@ impl DbTaskQueue {
         if let Ok(mut conn) = crate::db::get_db_connection() {
             let _ = Self::execute_action(&mut conn, action, app_handle);
         } else {
-            // For test simplicity, allow test closures that don't need real DB connections
-            // to execute with a dummy memory DB if get_db_connection fails,
-            // OR handle gracefully without panicking the queue thread.
+            // Test closures execute with an in-memory database when the real connection fails. This
+            // prevents the queue thread from panicking.
             if let DbAction::ExecuteClosure(func) = action {
                 if let Ok(conn) = Connection::open_in_memory() {
-                    // leak the mutex strictly for test purposes so the borrow checker is happy
-                    // with the lifetime, since the closure expects a 'static mutex guard.
-                    // Only triggered when DB path fails (test env).
+                    // The mutex is leaked so the closure receives a static guard. This only occurs when the
+                    // database path fails in tests.
                     let m = Box::leak(Box::new(std::sync::Mutex::new(conn)));
                     if let Ok(mut lock) = m.lock() {
                         func(&mut lock);
@@ -182,11 +175,8 @@ impl DbTaskQueue {
                         // Max retries hit
                         tracing::error!("[DB] 🚨 Database action failed after 3 attempts: {}", e);
 
-                        // Emit global failure event if possible. Since we don't always have app_handle here,
-                        // we'd need to thread it through if we wanted a global toast from the backend for raw actions.
-                        // For DeleteMedia we already emit a specific event.
+                        // Failed tasks are written to a log file next to the executable.
 
-                        // We can write to a failed tasks log
                         use std::io::Write;
                         if let Ok(mut dir) = std::env::current_exe() {
                             dir.pop();
@@ -259,14 +249,8 @@ impl DbTaskQueue {
             DbAction::Batch(actions) => {
                 let tx = conn.transaction()?;
                 for sub_action in actions {
-                    // For nested batches we need to pass a ref to tx instead of conn,
-                    // but rusqlite connection supports nested transactions via savepoints if needed.
-                    // However, we just execute on the main connection since we're in WAL mode.
-                    // Actually, we must use `tx` to execute to be part of the transaction.
-                    // But our `execute_action_inner` takes a `&mut Connection`.
-                    // A `Transaction` derefs to a `Connection`, so we can pass `&mut tx` here.
-                    // Wait, `tx` is a `Transaction`, `&mut tx` coerces to `&mut Connection`?
-                    // Let's implement a simpler dispatcher for subactions.
+                    // Subactions execute on the transaction so they participate in the same transaction. A
+                    // Transaction dereferences to Connection.
 
                     match sub_action {
                         DbAction::UpdateMediaRating(id, r) => {
@@ -292,7 +276,6 @@ impl DbTaskQueue {
                             // Note: we might emit the success event later or let the parent handle it
                         }
                         _ => {
-                            // Unsupported inside batch currently
                         }
                     }
                 }
@@ -300,8 +283,7 @@ impl DbTaskQueue {
                 Ok(())
             }
             DbAction::ExecuteClosure(_func) => {
-                // Closures consume themselves, so they can't be safely retried in a simple loop without ownership tricks.
-                // Assuming closures handle their own retry or are non-retryable for this iteration.
+                // Closures cannot be retried in a simple loop because they consume themselves.
                 Ok(())
             }
         }
@@ -361,16 +343,5 @@ impl DbTaskQueue {
             self.state.store(STATE_STOPPED, Ordering::SeqCst);
             let _ = recovered_tx.send(());
         }
-    }
-
-    /// Note: std::sync::mpsc::Sender does not have a `try_recv` or `clear` method.
-    /// Since the channels are unbounded and we only hold the Senders,
-    /// we cannot truly "clear" them from this side.
-    /// To implement a "clear", we would need to store the Receivers, or use an AtomicBool flag
-    /// that the worker checks before executing, or change to a different channel type (like crossbeam).
-    /// For now, since the worker itself will fast-fail if the global auth flag is false,
-    /// we can safely implement this as a no-op or just log it.
-    pub fn clear(&self) {
-        tracing::info!("[QUEUE] 🛑 Queue clear requested. Tasks will automatically fast-fail.");
     }
 }

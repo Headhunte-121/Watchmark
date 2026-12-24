@@ -1,10 +1,4 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 use rusqlite::params;
-use serde_json::json;
 use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -163,14 +157,12 @@ pub async fn kill_active_vlc() {
 }
 
 pub fn play_in_vlc(vlc_path: &str, file_path: &str, start_time: i32) -> Result<(Child, VlcEndpoint), AppError> {
-    // Generate a secure 16-character alphanumeric password
     let password: String = rand::thread_rng()
         .sample_iter(&Alphanumeric)
         .take(16)
         .map(char::from)
         .collect();
 
-    // Perform a socket probe to find a free port between 8080 and 8090
     let mut port = 8080;
     loop {
         if TcpListener::bind(("127.0.0.1", port)).is_ok() {
@@ -226,13 +218,7 @@ pub fn play_in_vlc(vlc_path: &str, file_path: &str, start_time: i32) -> Result<(
     cmd.arg(format!("--http-password={}", password));
 
     if start_time > 0 {
-        // End-of-Stream safety buffer
-        // Let's get the file duration if possible, or assume it's fine for now.
-        // Actually, we pass start_time. If we know the runtime, we could bound it.
-        // As a simple safety measure based on prompt: "If last_position is within 5 seconds of the video's total duration... backend forces the --start-time to 0"
-        // Since we don't have total duration here directly easily without another DB call,
-        // we should either do the DB call or trust that `last_position` is already sanitized.
-        // The DB call was done elsewhere, but let's do a quick DB check here.
+        // Too close to the end to resume: start over instead.
         let mut final_start_time = start_time;
         if let Ok(conn) = crate::db::get_db_connection() {
             if let Ok(mut stmt) = conn.prepare("SELECT runtime FROM Episodes WHERE id = (SELECT episode_id FROM Local_Files WHERE file_path = ? LIMIT 1)") {
@@ -320,7 +306,6 @@ pub async fn vlc_heartbeat(
     // The first tick completes immediately, we skip it so we wait 5s first.
     interval.tick().await;
 
-    // Fetch the stored runtime in minutes
     let mut stored_runtime_minutes = 0.0;
     if let Ok(conn) = get_db_connection() {
         if let Ok(mut stmt) = conn.prepare("SELECT runtime FROM Episodes WHERE id=?") {
@@ -419,11 +404,6 @@ pub async fn vlc_heartbeat(
                         length,
                     );
 
-                    // Sync with frontend state
-                    if let Ok(mut live_time) = app_handle.state::<crate::commands::AppState>().live_playback_time.write() {
-                        *live_time = session_snapshot_time;
-                    }
-
                     // VLC can correct the length while it reads the file, so look a
                     // few seconds apart.
                     let length_check_due = last_length_check.map_or(true, |t| t.elapsed() >= Duration::from_secs(5));
@@ -469,7 +449,6 @@ pub async fn vlc_heartbeat(
                         // while it opens the file, so earlier polls don't count.)
                         reported_zero_length = true;
                         tracing::warn!("[VLC] ⚠️ VLC reported length 0. Activating fallback.");
-                        let _ = app_handle.emit("vlc-livestream-fallback", json!({ "episode_id": episode_id }));
                     }
 
                     // At the end of a file VLC goes to "stopped" and reports no
@@ -487,7 +466,6 @@ pub async fn vlc_heartbeat(
                     if length > 0.0 {
                         last_length = length;
 
-                        // Math logic uses f64 clamping.
                         let mut pos = time / length;
                         if pos < 0.0 { pos = 0.0; }
                         if pos > 1.0 { pos = 1.0; }
@@ -520,7 +498,7 @@ pub async fn vlc_heartbeat(
                         let state_changed = is_paused != was_paused;
                         let lockout_active = stable_state_time.elapsed() < std::time::Duration::from_millis(1000);
 
-                        // Rapid "Spam-Click" State Debouncing
+                        // Debounce rapid state changes to avoid processing duplicate VLC state updates.
                         if state_changed && !lockout_active {
                             stable_state_time = std::time::Instant::now();
                             was_paused = is_paused;
@@ -554,7 +532,7 @@ pub async fn vlc_heartbeat(
                         }
 
                         if is_stopped {
-                            // "Session Closure" protocol
+                            // VLC stopped: save and end the session.
                             tracing::info!("[VLC] 🛑 VLC reported 'stopped' state. Committing and ending session.");
                             break;
                         }
@@ -635,18 +613,16 @@ pub async fn vlc_heartbeat(
             completion_threshold = completion_threshold.min((final_runtime_seconds - 30.0) / final_runtime_seconds);
         }
 
-        // 4.13.4 Rapid Scrubbing/End-of-File Detection
-        // If a user scrubs directly to the last 10 seconds of a file and VLC auto-closes or stops,
-        // we compare the high_water_mark against the total length.
-        // If the gap is less than 1% of the total length, it is treated as a 100% watch.
+        // Treat scrubbing to the last 10 seconds as a complete watch when the gap is less than 1%
+        // of total length.
         let rapid_scrubbing_condition = if final_runtime_seconds > 0.0 {
             (1.0 - high_water_mark) < 0.01 && (final_runtime_seconds - last_time_seconds) <= 10.0
         } else {
             false
         };
 
-        // 4.13.3 Scrubbing Guard Logic:
-        // "Completion is only committed if the final state of the player before closing was above the threshold."
+        // Completion is committed only if the final player state before closing was above the
+        // threshold.
         let final_state_ratio = if final_runtime_seconds > 0.0 {
             last_time_seconds / final_runtime_seconds
         } else {
@@ -655,13 +631,11 @@ pub async fn vlc_heartbeat(
 
         let is_completed = final_state_ratio >= completion_threshold || rapid_scrubbing_condition;
 
-        // 4.17 Minimum Threshold Safety (The "Oops" Guard)
-        // 5% engagement floor.
-        // For short media < 5 mins, 10-second rule.
+        // Engagement requires at least 5 percent. For media under 5 minutes, at least 10 seconds
+        // must be watched.
         let is_engaged = if final_runtime_seconds > 0.0 && final_runtime_seconds < 300.0 {
             high_water_mark * final_runtime_seconds >= 10.0
         } else {
-            // >= 5%
             high_water_mark >= 0.05
         };
 
@@ -698,16 +672,13 @@ pub async fn vlc_heartbeat(
         } else {
             tracing::info!("[BACKEND] 🧠 Session abandoned or 0s seek. Handling Oops Guard and Clean State logic.");
 
-            // 4.14.4 Zero-Second Reset Mechanism
-            // Seeking back to the very beginning before closing, after having been
-            // further in, is a deliberate "start over": the episode becomes
-            // unwatched again unless it was already completed.
+            // Seeking back to the start after watching more than 5 seconds is a deliberate restart.
+            // The episode becomes unwatched unless it was already completed.
             let went_back_to_start =
                 (high_water_mark * final_runtime_seconds) > 5.0 && last_time_seconds <= 1.0;
 
-            // 4.17.1 Otherwise too little was watched to count. Starting the
-            // session set the status, and the heartbeat may have saved a position,
-            // so put back what was there before.
+            // Otherwise too little was watched to count. Starting the session set the status, and the
+            // heartbeat may have saved a position, so put back what was there before.
             let after = if before.status == "Completed" {
                 EpisodeBefore { last_position: if went_back_to_start { 0 } else { before.last_position }, ..before }
             } else if went_back_to_start || before.last_position <= 1 {
@@ -736,7 +707,7 @@ pub async fn vlc_heartbeat(
             *cache = None;
         }
 
-        // 4.16.1 The vlc-session-ended Payload
+        // Look up the media ID for the episode.
         let mut media_id = 0;
         if let Ok(mut stmt) = conn.prepare("SELECT media_id FROM Episodes WHERE id=?") {
             if let Ok(mut rows) = stmt.query(params![episode_id]) {

@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -79,7 +74,6 @@ pub fn execute_cold_swap(app_dir: &std::path::Path) {
 
         // Only proceed if the pending database was successfully staged
         if pending_db_path.exists() {
-            // Verify pending DB integrity if SHA-256 sidecar is present
             if pending_sha256_path.exists() {
                 if let Err(e) = crate::backup::verify_sha256_sidecar(&pending_db_path) {
                     tracing::error!("Corrupted pending database detected during cold swap: {}", e);
@@ -308,15 +302,12 @@ fn main() {
                 let _ = window.set_fullscreen(true);
             }
 
-
             // 1. Boot-Time Filesystem Guard
             let app_data_dir = db::get_app_data_dir();
             filesystem_guard::execute_guard_and_exit_on_failure(app, &app_data_dir);
 
-            // 2. Initialize Database after filesystem is vouched for
             tracing::info!(action = "init_db", "[DB] 🗄️ Initializing SQLite database...");
             if let Err(e) = db::init_db() {
-                // Critical DB failure
                 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
                 app.dialog()
                     .message(format!("Fatal Error: WatchMark could not initialize its database.\nError: {}", e))
@@ -327,7 +318,7 @@ fn main() {
             }
             tracing::info!(action = "init_db_success", "[DB] ✨ Database initialized successfully.");
 
-            // 2.1 Dynamically grant asset protocol permissions to the app data and cache directory
+            // Dynamically grant asset protocol permissions to the app data and cache directory
             let app_data_dir = db::get_app_data_dir();
             if let Err(e) = app.asset_protocol_scope().allow_directory(&app_data_dir, true) {
                 tracing::warn!("[ASSET_PROTOCOL] Failed to allow app_data_dir: {}", e);
@@ -364,7 +355,6 @@ fn main() {
                 failed_image_syncs: failed_image_sync_queue.clone(),
                 is_scan_cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 is_scan_paused: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                live_playback_time: std::sync::Arc::new(std::sync::RwLock::new(0.0)),
                 allowed_roots: commands::AllowedRoots::new(initial_allowed_roots),
             });
             tracing::info!("[APP] ⚙️ AppState successfully managed by Tauri. Thread pool restricted to {}", pool_size);
@@ -397,7 +387,7 @@ fn main() {
                     }
 
                     if should_backup {
-                        // Offload blocking backup task to a dedicated thread with low priority feel
+                        // Offloads the blocking backup operation to a dedicated thread.
                         let _app_h = app_handle_for_backup.clone();
                         let backup_res = tokio::task::spawn_blocking(move || {
                             crate::backup::perform_backup()
@@ -521,7 +511,13 @@ fn main() {
                     }
                 }
             }) {
-                let _ = app.notification().builder().title("WatchMark").body(format!("Could not register hotkey {}: {:?}", scan_shortcut, e)).show();
+                tracing::warn!("[APP] Could not register the shortcut {}: {:?}", scan_shortcut, e);
+                let _ = app
+                    .notification()
+                    .builder()
+                    .title("WatchMark")
+                    .body("Another program is already using Ctrl+Shift+S, so it won't start a scan.")
+                    .show();
             }
 
             if let Err(e) = app.global_shortcut().on_shortcut(hide_shortcut, {
@@ -538,7 +534,13 @@ fn main() {
                     }
                 }
             }) {
-                let _ = app.notification().builder().title("WatchMark").body(format!("Could not register hotkey {}: {:?}", hide_shortcut, e)).show();
+                tracing::warn!("[APP] Could not register the shortcut {}: {:?}", hide_shortcut, e);
+                let _ = app
+                    .notification()
+                    .builder()
+                    .title("WatchMark")
+                    .body("Another program is already using Ctrl+Shift+H, so it won't show or hide WatchMark.")
+                    .show();
             }
 
             use tauri::menu::PredefinedMenuItem;
@@ -640,7 +642,6 @@ fn main() {
                 return;
             }
             let path = path[1..].to_string();
-            // URL decode the path
             let decoded_path = percent_encoding::percent_decode_str(&path)
                 .decode_utf8_lossy()
                 .to_string();
@@ -776,13 +777,7 @@ fn main() {
                                         }
                                     }
                                 } else {
-                                    // No Range request: Return the file. For 2GB video files this is still bad,
-                                    // but typical for images. However, to keep memory low, we can limit even 200 OK
-                                    // responses to 10MB chunks if needed. But for standard compatibility, if the client
-                                    // doesn't request a range, we should stream it. `responder.respond` accepts `Vec<u8>`.
-                                    // If we read the whole file here, we still blow RAM. Let's just limit max 200 OK read to 30MB.
-                                    // BUT, we can just send the first chunk and add `Accept-Ranges: bytes`.
-                                    // For images, they are small. For videos, HTML5 ALWAYS sends Range.
+                                    // Reads up to 30MB of the file when no Range header is provided.
 
                                     let limit = std::cmp::min(file_size, 1024 * 1024 * 30); // Max 30MB
 
@@ -824,10 +819,8 @@ fn main() {
             commands::remove_local_link,
             commands::validate_and_hash_file,
             commands::update_local_file,
-            commands::get_live_playback_time,
             commands::get_settings,
             commands::save_settings,
-            commands::update_log_settings,
             commands::get_available_modules,
             commands::delete_media_cmd,
             commands::get_media_details_db,

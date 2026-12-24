@@ -238,10 +238,8 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
     // Skeleton Loading State
     return (
       <div className="flex-1 overflow-y-auto px-10 py-6 pb-24 scrollbar-hide animate-pulse">
-        {/* Hero Skeleton */}
         <div className="relative w-full h-[450px] bg-[#1F222A] rounded-2xl overflow-hidden mb-12" />
 
-        {/* Continue Watching Skeleton */}
         <div className="h-8 w-64 bg-[#1F222A] rounded mb-6 mt-12" />
         <div className="flex gap-6 overflow-x-hidden pb-4">
           {[1, 2, 3, 4].map(i => (
@@ -249,7 +247,6 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
           ))}
         </div>
 
-        {/* Recently Added Skeleton */}
         <div className="h-8 w-64 bg-[#1F222A] rounded mb-6 mt-12" />
         <div className="flex gap-6 overflow-x-hidden pb-8">
           {[1, 2, 3, 4, 5, 6].map(i => (
@@ -257,7 +254,6 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
           ))}
         </div>
 
-        {/* Stats Skeleton */}
         <div className="h-8 w-64 bg-[#1F222A] rounded mb-6 mt-12" />
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-12">
           {[1, 2, 3].map(i => (
@@ -275,7 +271,6 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
     return Math.max(0, Math.min(100, progress));
   };
 
-
   const filteredCW: EpisodeExtended[] = data.cw_eps?.filter((ep: any) =>
     !searchQuery ||
     ep.show_title?.toLowerCase().includes(searchQuery.toLowerCase())
@@ -288,21 +283,20 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
 
   return (
     <div className="flex-1 overflow-y-auto px-10 py-6 pb-24 pt-24 scrollbar-hide relative w-full h-full">
-      {/* New Season Premiered Alert Banner */}
+      {/* New season banner */}
       <NewSeasonAlertBanner
         alerts={seasonAlerts}
         onDismiss={handleDismissAlert}
         onSelectMedia={onMediaSelect}
       />
 
-      {/* A. Hero Banner (Spotlight Carousel) */}
+      {/* Spotlight */}
       {activeHero ? (
         <div
           onMouseEnter={() => setIsHeroHovered(true)}
           onMouseLeave={() => setIsHeroHovered(false)}
           className="relative w-full h-[450px] min-h-[400px] lg:h-[50vh] overflow-hidden rounded-3xl group mb-10 shadow-2xl"
         >
-          {/* Background Crossfade Transition */}
           <AnimatePresence mode="popLayout">
             <motion.div
               key={activeHero.id}
@@ -331,12 +325,10 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
             </motion.div>
           </AnimatePresence>
 
-          {/* Layered directional gradient: Bottom-left pure black fading up to top-right transparent */}
+          {/* Bottom-left black gradient fading to top-right transparent. */}
           <div className="absolute inset-0 bg-gradient-to-tr from-[#0D0F14] from-0% via-[#0D0F14]/90 via-25% to-transparent to-65% pointer-events-none" />
-          {/* Secondary overlay for high-key images */}
           <div className="absolute inset-0 bg-black/25 pointer-events-none" />
 
-          {/* Spotlight Navigation Arrows (Visible on hover when multiple items exist) */}
           {heroList.length > 1 && (
             <>
               <button
@@ -356,7 +348,6 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
             </>
           )}
 
-          {/* Top-Right Carousel Indicator Pills & Counter */}
           {heroList.length > 1 && (
             <div className="absolute top-6 right-8 z-20 flex items-center gap-2 bg-black/60 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-white/10 shadow-lg">
               <span className="text-[11px] font-mono font-bold text-white/70 mr-1 tabular-nums">
@@ -381,9 +372,7 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
             </div>
           )}
 
-          {/* Bottom Left Content Area */}
           <div className="absolute bottom-12 left-12 w-full max-w-[70%] z-10 text-double-guard">
-            {/* Dynamic Tag & Subtitle Pills */}
             <div className="flex items-center gap-2.5 mb-3 flex-wrap">
               <h2 className={`font-black tracking-[0.18em] text-[10px] uppercase inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border backdrop-blur-md ${
                 activeHero.spotlight_tag === "NEW EPISODE AVAILABLE" || activeHero.spotlight_tag === "NEW EPISODE RELEASED"
@@ -481,11 +470,7 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
                   }).catch(e => {
                     setIsPlaybackActive(false);
                     logger.error("VLC Launch Failed", e);
-                    if (e === "VLC_AUTH_ERROR") {
-                      toast.error("VLC Authentication Error: Failed to inject dynamic password or bind to port.", { duration: 8000 });
-                    } else {
-                      toast.error(`VLC Launch Failed: ${e}`);
-                    }
+                    toast.error(`VLC Launch Failed: ${e}`);
                   });
                 }}
                 className={`flex items-center justify-center gap-2 px-8 py-3 rounded-xl font-bold uppercase tracking-wider transition-all duration-300 cursor-pointer ${
@@ -524,7 +509,6 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
               </button>
             </div>
 
-            {/* Progress Bar & Time Display (with 90% color shift and hover reveal) */}
             {activeHero.status === "Watching" && activeHero.runtime > 0 && (
               <div className="flex flex-col mt-4">
                 <div className="flex items-center gap-3 mb-2">
@@ -570,13 +554,13 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
         </div>
       )}
 
-      {/* Upcoming Airings (Next 7 Days) */}
+      {/* Upcoming airings, next 7 days */}
       <UpcomingAiringRow
         airings={filteredAirings}
         onSelectMedia={onMediaSelect}
       />
 
-      {/* B. Continue Watching (Horizontal Row) */}
+      {/* Continue watching */}
       {filteredCW.length > 0 && (
         <div className="relative group/cw">
           <h2 className="text-2xl font-bold mt-12 mb-6 text-white">Continue Watching</h2>
@@ -620,7 +604,7 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
                   className="flex-none min-w-[320px] bg-[#1F222A] rounded-xl overflow-hidden cursor-pointer group transition-all duration-300 hover:ring-2 hover:ring-[#FF6B00]/50 snap-start shadow-lg relative transform-gpu focus:outline-none focus:ring-2 focus:ring-[#FF6B00] focus:ring-offset-2 focus:ring-offset-[#0D0F14]"
                 >
                   <div className="w-full aspect-video relative overflow-hidden bg-[#1F222A]">
-                    {/* Render Image with blur fallback logic built-in to safeImage for still types, but let's ensure styling per 8.12 */}
+                    {/* Uses SafeImage with blur fallback for still images. */}
                     {!ep.still_path ? (
                       <div className="relative w-full h-full">
                         <SafeImage
@@ -687,11 +671,7 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
                            logger.ipcSuccess("VLC successfully launched. Waiting for heartbeat...");
                         }).catch(err => {
                            logger.error("VLC Launch Failed", err);
-                           if (err === "VLC_AUTH_ERROR") {
-                             toast.error("VLC Authentication Error: Failed to inject dynamic password or bind to port.", { duration: 8000 });
-                           } else {
-                             toast.error(`VLC Launch Failed: ${err}`);
-                           }
+                           toast.error(`VLC Launch Failed: ${err}`);
                         });
                       }}
                       title={ep.file_path ? "Play in VLC" : "Locate & Play Video File"}
@@ -731,7 +711,7 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
         </div>
       )}
 
-      {/* C. Recently Added (Poster Grid Row) */}
+      {/* Recently added */}
       {filteredRecent.length > 0 && (
         <div className="relative group/recent">
           <h2 className="text-2xl font-bold mt-12 mb-6 text-white">Recently Added</h2>
@@ -806,7 +786,6 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
                     />
                   </div>
 
-                  {/* Always-on Top-Right Star Rating pill */}
                   {media.user_rating !== null && media.user_rating > 0 && (
                     <div className="absolute top-2 right-2 bg-[#0D0F14]/60 backdrop-blur-md px-2 py-1 rounded-xl text-xs font-bold text-white shadow-md flex items-center gap-1 tabular-nums">
                        <Star className="w-3 h-3 fill-[#FF6B00] text-[#FF6B00]" /> {media.user_rating}

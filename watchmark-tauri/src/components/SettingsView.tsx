@@ -184,7 +184,7 @@ export default function SettingsView({ setIsDirty, setSaveCallback }: SettingsVi
           const resolvedPath: string | null = await invoke("check_path_exists", { path });
           if (resolvedPath) {
               if (resolvedPath !== path) {
-                  // Wait slightly to not clobber user typing immediately
+                  // Give the user a moment to finish typing before replacing the path.
                   setTimeout(() => {
                       setSettings((prev: any) => {
                           if (prev.vlc_path === path) {
@@ -526,6 +526,7 @@ export default function SettingsView({ setIsDirty, setSaveCallback }: SettingsVi
                         <div>
                             <h3 className="text-sm font-bold text-white">TMDB API Key</h3>
                             <p className="text-xs text-gray-500 mt-1 mb-2">Required to fetch poster art and synopsis from TMDB.</p>
+                            <p className="text-xs text-gray-500 mb-2">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
                             {!settings.tmdb_api_key && (
                                 <div className="text-xs bg-[#FF6B00]/10 border border-[#FF6B00]/20 rounded-lg p-3 mt-2">
                                     <p className="text-gray-300 mb-2" title="Why do I need this? TMDB is a free service used to provide the high-quality posters and details shown in the app.">
@@ -897,9 +898,7 @@ export default function SettingsView({ setIsDirty, setSaveCallback }: SettingsVi
                                          onClick={() => {
                                              updateSetting('global_log_level', level);
 
-                                             // If we change global level, we also apply it to all modules that aren't specifically set differently,
-                                             // or let the user choose. For now, we'll just set global level and update state.
-                                             // Let's reset all module levels to the global level for ease of use.
+                                             // Set all module log levels to the global level.
                                              const newModules = { ...settings.module_logs };
                                              Object.keys(availableModules).forEach(mod => {
                                                  newModules[mod] = level;

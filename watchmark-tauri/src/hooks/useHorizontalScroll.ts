@@ -12,7 +12,6 @@ export function useHorizontalScroll<T extends HTMLElement>() {
         // Prevent default vertical scroll
         e.preventDefault();
 
-        // Convert vertical delta to horizontal scroll
         el.scrollTo({
           left: el.scrollLeft + e.deltaY,
           behavior: 'smooth'

@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 use base64::{engine::general_purpose, Engine as _};
 use keyring::Entry;
 use rusqlite::Result;
@@ -44,7 +39,6 @@ pub fn load_settings() -> Result<Settings, String> {
 
     let settings_file = get_app_data_dir().join("settings.json");
     if !settings_file.exists() {
-        // Create the directory just in case it's missing.
         if let Err(e) = fs::create_dir_all(get_app_data_dir()) {
             return Err(format!("Could not create AppData directory: {}", e));
         }
@@ -77,7 +71,15 @@ pub fn load_settings() -> Result<Settings, String> {
         Ok(content) => {
             match serde_json::from_str::<Settings>(&content) {
                 Ok(mut settings) => {
-                    // Fix bounds if corrupted (Sanity Clamp)
+                    // Older versions saved log levels under a module name that
+                    // didn't exist, so they had no effect.
+                    settings.module_logs = settings
+                        .module_logs
+                        .into_iter()
+                        .map(|(module, level)| (module.replace("watchmark_tauri_lib::", "watchmark_tauri::"), level))
+                        .collect();
+
+                    // Ensure window width and height are at least 800 and 600.
                     if settings.width < 800 {
                         settings.width = 800;
                     }
@@ -85,10 +87,8 @@ pub fn load_settings() -> Result<Settings, String> {
                         settings.height = 600;
                     }
 
-                    // Recover API key
                     let mut found_key = false;
 
-                    // First, try Environment Variable (for cloud testing)
                     if let Ok(env_key) = std::env::var("TMDB_API_KEY") {
                         if !env_key.is_empty() {
                             settings.tmdb_api_key = env_key;
@@ -96,7 +96,6 @@ pub fn load_settings() -> Result<Settings, String> {
                         }
                     }
 
-                    // Next, try Keyring
                     if !found_key {
                         if let Ok(entry) = get_keyring_entry() {
                             if let Ok(password) = entry.get_password() {
@@ -106,7 +105,6 @@ pub fn load_settings() -> Result<Settings, String> {
                         }
                     }
 
-                    // Finally, fallback to obfuscated json
                     if !found_key && !settings.tmdb_api_key.is_empty() {
                         if let Ok(decoded) =
                             general_purpose::STANDARD.decode(&settings.tmdb_api_key)
@@ -117,8 +115,7 @@ pub fn load_settings() -> Result<Settings, String> {
                                 settings.tmdb_api_key = String::new(); // Bad UTF8
                             }
                         } else {
-                            // Assuming it was cleartext or un-decodable
-                            // We don't overwrite it here because they might have pasted it in.
+                            // Preserve cleartext or undecodable API keys without overwriting them.
                         }
                     }
 
@@ -153,14 +150,12 @@ pub fn save_settings(settings: &Settings) -> Result<(), String> {
     let mut key_stored_in_keyring = false;
     let mut is_env_var = false;
 
-    // Check if the current key matches the environment variable exactly
     if let Ok(env_key) = std::env::var("TMDB_API_KEY") {
         if env_key == settings.tmdb_api_key && !settings.tmdb_api_key.is_empty() {
             is_env_var = true;
         }
     }
 
-    // Attempt to store in Keyring only if it's not from the environment
     if !settings.tmdb_api_key.is_empty() {
         if !is_env_var {
             if let Ok(entry) = get_keyring_entry() {
@@ -170,7 +165,6 @@ pub fn save_settings(settings: &Settings) -> Result<(), String> {
             }
         }
     } else {
-        // If empty, delete from keyring
         if let Ok(entry) = get_keyring_entry() {
             let _ = entry.delete_credential();
         }
@@ -179,8 +173,8 @@ pub fn save_settings(settings: &Settings) -> Result<(), String> {
 
     let mut settings_to_save = settings.clone();
 
-    // If we successfully saved to keyring OR it is the environment variable, remove it from the JSON.
-    // If keyring failed and it's not the environment variable, obfuscate it in the JSON.
+    // Clear the API key from JSON if stored in the keyring or provided by environment
+    // variable. Otherwise Base64-encode it.
     if key_stored_in_keyring || is_env_var {
         settings_to_save.tmdb_api_key = String::new();
     } else if !settings.tmdb_api_key.is_empty() {

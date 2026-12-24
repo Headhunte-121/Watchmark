@@ -1,9 +1,5 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw tracing::debug! allowed.
-
-/* WATCHMARK STANDARD PATTERN: All asynchronous data commands MUST implement requestId for cancellation support and pagination (page/limit) for UI performance. Follow this signature for all future connections to maintain Phase 1 & 2 integrity. */
+/* Asynchronous data commands implement requestId for cancellation support and pagination
+   (page/limit) for UI performance. */
 
 use crate::db::get_db_connection;
 use crate::error::{handle_panic, AppError};
@@ -89,7 +85,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use tokio::sync::mpsc;
 
 #[cfg(test)]
-mod tests_feature_5_8 {
+mod time_capsule {
     use super::*;
     use chrono::{Local, NaiveDate, TimeZone};
 
@@ -118,7 +114,6 @@ mod tests_feature_5_8 {
     fn test_time_capsule_same_day() {
         // Watched on Release Day
         let air_date = "2024-01-01";
-        // Let's say we watched it at 2 PM local time on that day
         let watch_ts = Local
             .from_local_datetime(
                 &NaiveDate::from_ymd_opt(2024, 1, 1)
@@ -190,8 +185,8 @@ mod tests_feature_5_8 {
     }
 
     #[test]
-    fn test_time_traveler_backdate_gap() {
-        // Simulating backdate from the prompt. We test calculate_gap with an early backdated timestamp.
+    fn test_time_capsule_backdated_play() {
+        // Tests calculate_gap with an early backdated timestamp.
         let air_date = "2024-10-01"; // show aired in 2024
         let watch_ts = Local
             .from_local_datetime(
@@ -281,7 +276,6 @@ pub struct AppState {
     pub failed_image_syncs: Arc<RwLock<std::collections::HashSet<(String, String)>>>,
     pub is_scan_cancelled: Arc<AtomicBool>,
     pub is_scan_paused: Arc<AtomicBool>,
-    pub live_playback_time: Arc<RwLock<f64>>,
     pub allowed_roots: AllowedRoots,
 }
 
@@ -370,13 +364,6 @@ pub async fn optimize_database(state: tauri::State<'_, AppState>) -> Result<(u64
         ))),
         Err(_) => Err(AppError::Custom("Database worker dropped task".to_string())),
     }
-}
-
-#[tauri::command]
-#[tracing::instrument(level = "debug", skip(state))]
-pub async fn get_live_playback_time(state: tauri::State<'_, AppState>) -> Result<f64, AppError> {
-    let time = state.live_playback_time.read().unwrap();
-    Ok(*time)
 }
 
 #[tauri::command]
@@ -646,41 +633,6 @@ pub async fn save_settings(
 }
 
 #[tauri::command]
-#[tracing::instrument(level = "debug", skip(state))]
-pub async fn update_log_settings(
-    global_level: String,
-    module_settings: HashMap<String, String>,
-    state: tauri::State<'_, AppState>,
-) -> Result<(), AppError> {
-    let mut updated_settings = {
-        let cache = state.settings.read().unwrap();
-        cache.clone()
-    };
-
-    updated_settings.global_log_level = global_level.clone();
-    updated_settings.module_logs = module_settings.clone();
-
-    {
-        let mut cache = state.settings.write().unwrap();
-        *cache = updated_settings.clone();
-    }
-
-    if let Err(e) = crate::logging::set_levels(&global_level, &module_settings) {
-        tracing::error!(action = "update_log_settings", error = %e, "[APP] 🚨 Failed to apply dynamic tracing filter.");
-        return Err(AppError::Custom(e));
-    }
-
-    if let Err(e) = state.settings_tx.send(updated_settings.clone()).await {
-        return Err(AppError::Custom(format!(
-            "Failed to queue settings save: {}",
-            e
-        )));
-    }
-
-    Ok(())
-}
-
-#[tauri::command]
 #[tracing::instrument(level = "debug")]
 pub async fn get_available_modules() -> Result<HashMap<String, String>, AppError> {
     let mut map = HashMap::new();
@@ -768,10 +720,8 @@ pub fn delete_media_cmd(
             }
         }
 
-        // Delete Media (Due to ON DELETE CASCADE and PRAGMA foreign_keys = ON, this will automatically
-        // delete all related rows in Episodes, History, and Local_Files)
-        // Code Review Guard: explicitly forbidding std::fs::remove_file or std::fs::remove_dir in this flow
-        // WAIT, the prompt says: "If an episode is deleted from the tracker, the Rust remove_show logic uses this naming convention to target and delete specific files from the hard drive instantly."
+        // Deleting a Media row cascades to Episodes, History and Local_Files. The user's video
+        // files are never touched.
         if let Err(e) = tx.execute("DELETE FROM Media WHERE id = ?", [media_id]) {
             let _ = tx.rollback();
             let _ = app.emit(
@@ -1281,7 +1231,6 @@ pub async fn add_to_tracker(
             Err(e) => {
                 if let AppError::ApiKeyRejected = e {
                     state.is_api_authorized.store(false, Ordering::SeqCst);
-                    state.db_queue.clear();
                     let _ = app.emit("api-auth-failed", ());
                 }
                 return Err(crate::tmdb::readable(e));
@@ -1916,7 +1865,7 @@ pub async fn get_dashboard_data(
             let new_seasons = load_new_seasons(&conn);
             let new_episodes = load_new_episodes(&conn);
 
-        // 1. Algorithmic Hero Spotlight Carousel Selection
+        // Pick and score the titles for the spotlight.
         tracing::info!("[BACKEND] 🧠 Running intelligent multi-item Hero Carousel algorithm...");
         let now_ts = chrono::Utc::now().timestamp();
         let mut scored_candidates: Vec<(i64, Value)> = Vec::new();
@@ -3526,7 +3475,7 @@ pub async fn run_scan_directory(
         }))
     });
 
-    // Provide a generous timeout for massive directory scans (e.g. 5 minutes)
+    // Allows up to 300 seconds for large directory scans before timing out.
     match tokio::time::timeout(std::time::Duration::from_secs(300), task).await {
         Ok(res) => res.unwrap_or(Err(AppError::Custom("Task panicked".to_string()))),
         Err(_) => {
@@ -3624,7 +3573,6 @@ pub async fn perform_tmdb_search(
                     Err(e) => {
                         if let AppError::ApiKeyRejected = e {
                             inner_state.is_api_authorized.store(false, Ordering::SeqCst);
-                            inner_state.db_queue.clear();
                             let _ = app_handle.emit("api-auth-failed", ());
                         }
                         Err(e)
@@ -3709,8 +3657,8 @@ pub async fn get_next_episode_to_play(media_id: i32) -> Result<Option<Value>, Ap
         }
     }
 
-    // Fallback: If all uncompleted episodes are missing files or if all episodes are Completed (rewatch scenario),
-    // check if there is ANY episode with a local file for this media.
+    // Finds any episode with a local file when all unwatched episodes lack files or all
+    // episodes are completed.
     let fallback_query = "
         SELECT e.id, e.season_num, e.ep_num, lf.file_path, e.last_position, e.status
         FROM Episodes e
@@ -3816,7 +3764,6 @@ pub async fn assign_unmatched_to_tracker(
             Err(e) => {
                 if let AppError::ApiKeyRejected = e {
                     state.is_api_authorized.store(false, Ordering::SeqCst);
-                    state.db_queue.clear();
                     let _ = app.emit("api-auth-failed", ());
                 }
                 return Err(crate::tmdb::readable(e));
@@ -3854,7 +3801,6 @@ pub async fn assign_unmatched_to_tracker(
         let failed_syncs_clone = state.failed_image_syncs.clone();
         let cancel_tokens_clone = state.cancel_tokens.clone();
 
-        // Fetch files for this group before spawning the thread
         let unmatched_files = tokio::task::spawn_blocking({
             let group_key = group_key.clone();
             move || {
@@ -4154,7 +4100,6 @@ pub async fn assign_unmatched_to_tracker(
             }
         }
 
-        // Now assign the unmatched files
         let _ = tokio::task::spawn_blocking(move || {
             handle_panic(|| {
                 if let Ok(mut conn) = get_db_connection() {
@@ -4172,7 +4117,6 @@ pub async fn assign_unmatched_to_tracker(
                                     }
                                 }
                             } else {
-                                // Movie, assume season 1 episode 1
                                 if let Ok(mut stmt) = tx.prepare("SELECT id FROM Episodes WHERE media_id = ? AND season_num = 1 AND ep_num = 1") {
                                     if let Ok(mut rows) = stmt.query(params![media_id]) {
                                         if let Ok(Some(row)) = rows.next() {
@@ -4187,7 +4131,6 @@ pub async fn assign_unmatched_to_tracker(
                                     "INSERT INTO Local_Files (episode_id, file_path) VALUES (?, ?) ON CONFLICT(episode_id) DO UPDATE SET file_path=excluded.file_path",
                                     params![ep_id, file_path],
                                 );
-                                // Remove this unmatched file
                                 let _ = tx.execute("DELETE FROM Unmatched_Files WHERE file_path = ?", params![file_path]);
                             }
                         }
@@ -4285,7 +4228,6 @@ pub fn toggle_episode_status(
     handle_panic(std::panic::AssertUnwindSafe(|| {
         let conn = get_db_connection()?;
 
-        // Fetch current status
         let mut current_status = "Unwatched".to_string();
         {
             let mut stmt = conn.prepare("SELECT status FROM Episodes WHERE id = ?")?;
@@ -4312,7 +4254,6 @@ pub fn toggle_episode_status(
                 params![episode_id]
             )?;
         } else {
-            // Watch
             conn.execute(
                 "UPDATE Episodes SET status = 'Completed', watch_count = watch_count + 1, last_position = 0 WHERE id = ?",
                 params![episode_id]
@@ -4350,8 +4291,8 @@ mod commands_tests_tmdb_auth;
 mod commands_tests_episodes;
 
 #[cfg(test)]
-#[path = "commands_tests_feature_3_6.rs"]
-mod commands_tests_feature_3_6;
+#[path = "commands_tests_imports.rs"]
+mod commands_tests_imports;
 
 #[tauri::command]
 #[tracing::instrument(level = "debug")]
@@ -4366,7 +4307,6 @@ pub fn check_path_exists(path: String) -> Result<Option<String>, AppError> {
     };
 
     if resolved.exists() {
-        // Normalize the path
         if let Ok(canonical) = dunce::canonicalize(&resolved) {
             return Ok(Some(canonical.to_string_lossy().into_owned()));
         }
@@ -4437,8 +4377,7 @@ pub fn auto_detect_vlc() -> Result<Option<String>, AppError> {
 
                 #[cfg(windows)]
                 {
-                    // Simple check for Windows (can attempt to open with read_execute later if needed)
-                    // Currently relying on standard execute checks by trusting the .exe extension and existence
+                    // Windows execute checks rely on the .exe extension and file existence.
                     if let Ok(canonical) = dunce::canonicalize(&path) {
                         return Ok(Some(canonical.to_string_lossy().into_owned()));
                     }

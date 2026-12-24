@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 use regex::Regex;
 use rusqlite::{params, Connection, Result};
 use std::path::Path;
@@ -29,19 +24,15 @@ static MULTI_SPACE: OnceLock<Regex> = OnceLock::new();
 pub fn clean_anime_release_tags(name: &str) -> String {
     let leading = LEADING_BRACKET.get_or_init(|| Regex::new(r"^[\[\(][^\]\)]+[\]\)]\s*").unwrap());
 
-    // We remove the file extension from the match area to let trailing brackets apply correctly,
-    // though the name passed here does not usually have an extension (from `file_stem()`).
-    // But if it does, `$` won't match right before `.mkv`. The string might have an extension if not stripped.
-    // In our test it has an extension. We can just use `\s*[\[\(][^\]\)]+[\]\)]` for trailing blocks.
+    // Removes the file extension from the match area so trailing brackets apply correctly. The
+    // name passed here usually does not have an extension, but if it does, `$` will not match
+    // right before `.mkv`.
     let trailing = TRAILING_BRACKET.get_or_init(|| Regex::new(r"\s*[\[\(][^\]\)]+[\]\)]").unwrap());
     let metadata = METADATA_TAGS.get_or_init(|| Regex::new(r"(?i)(_v2|_Final)").unwrap());
 
     let mut cleaned = name.to_string();
     cleaned = leading.replace(&cleaned, "").to_string();
 
-    // In order to only replace trailing tags without taking out things in the middle
-    // Since `file_stem` removes the extension usually, let's just replace all brackets
-    // that look like typical anime noise at the end.
     cleaned = trailing.replace_all(&cleaned, "").to_string();
 
     cleaned = metadata.replace_all(&cleaned, "").to_string();
@@ -677,8 +668,7 @@ pub fn scan_directory(
                                     }
                                 }
                             } else {
-                                // Fallback for episode list empty but season present (should not happen with our parser)
-                                // We can just fall through to the movie matching block.
+                                // Fall through to movie matching when no episode is matched but a season is present.
                             }
                         }
 
@@ -787,8 +777,7 @@ pub fn scan_directory(
                             }
                         }
                     } else {
-                        // We must first ensure it doesn't already exist as a mapped path in Local_Files
-                        // Wait, if it exists in Local_Files, it's already linked. We only insert to Unmatched if NOT in Local_Files.
+                        // Insert into Unmatched_Files only when the path does not already exist in Local_Files.
                         let mut exists_in_local = false;
                         if let Ok(mut stmt) =
                             tx.prepare("SELECT 1 FROM Local_Files WHERE file_path = ?")

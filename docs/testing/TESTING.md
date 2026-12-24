@@ -12,15 +12,15 @@ cd watchmark-tauri/src-tauri
 cargo test
 ```
 
-Test builds use a temporary data folder and a separate credential entry, so running the tests never touches your real library. All 90 pass as of v1.2.4.
+Test builds use a temporary data folder and a separate credential entry, so running the tests never touches your real library. All 87 pass.
 
 | Test module | Tests | Covers |
 | :--- | :---: | :--- |
-| `db_tests.rs`, `db_tests_append.rs` | 35 | Schema constraints, migrations, cascading deletes, history ordering and grouping, date handling, ratings, file-name parsing |
+| `db_tests.rs`, `db_tests_integrity.rs` | 35 | Schema constraints, migrations, cascading deletes, history ordering and grouping, date handling, ratings, file-name parsing |
 | `sanitizer_tests.rs` | 10 | Cleaning dates, text and runtimes from TMDB |
-| `tmdb_tests_3_4.rs`, `tmdb_tests_3_5.rs` | 10 | Mapping TMDB responses, missing data, movies and collections |
+| `tmdb_tests_mapping.rs`, `tmdb_tests_movies.rs` | 8 | Mapping TMDB responses, missing data, movies and collections |
 | `network_tests.rs` | 7 | HTTPS-only enforcement and error mapping |
-| `commands_tests_*.rs` | 11 | Export, optimize, TMDB key handling, season sync behaviour, NULL-heavy episode data |
+| `commands_tests_*.rs` | 10 | Export, optimize, TMDB key handling, season sync behaviour, NULL-heavy episode data |
 | `restore_tests.rs`, `backup_tests.rs` | 5 | Backup retention, checksums and restore staging |
 | `task_queue_tests.rs` | 3 | Write queue ordering and retries |
 | Inline tests in `commands.rs`, `models.rs`, `logging.rs` | 9 | Time-gap calculation, flexible JSON parsing, log filters |

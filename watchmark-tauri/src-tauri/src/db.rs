@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 use rusqlite::{Connection, Result};
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -40,13 +35,12 @@ pub fn get_db_path() -> PathBuf {
 }
 
 pub fn check_db_permissions(db_path: &PathBuf) -> Result<(), crate::error::AppError> {
-    // Try to open in ReadWrite mode to check if we can write to an existing db file
-    // Or check if we can write a canary to the directory
+    // Try opening the existing database read-write to verify write access. If that fails,
+    // write a canary file to check directory write permission.
     if db_path.exists() {
         if let Err(_e) =
             Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
         {
-            // Permission Denied or File Locked
             let mut canary_path = db_path.clone();
             canary_path.set_extension("canary");
             if std::fs::write(&canary_path, b"test").is_err() {
@@ -63,7 +57,6 @@ pub fn check_db_permissions(db_path: &PathBuf) -> Result<(), crate::error::AppEr
             }
         }
     } else {
-        // Check directory write permission
         let mut canary_path = db_path.clone();
         canary_path.set_extension("canary");
         if std::fs::write(&canary_path, b"test").is_err() {
@@ -266,18 +259,8 @@ pub fn init_db() -> Result<(), crate::error::AppError> {
     let user_version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
 
     if user_version == 0 {
-        // If it's a completely new database, we just created all columns via CREATE TABLE above.
-        // We can just bump the version to 3 directly.
-        // But to be safe if it's an old Python DB that had no user_version, we can just let
-        // the migrations run. The `conn.execute` ignores errors anyway for adding columns.
-        // However, the instructions say we should use BEGIN TRANSACTION and COMMIT.
-        // Since ALTER TABLE ADD COLUMN IF NOT EXISTS is not standard in SQLite, and we
-        // want to be transactionally safe, we will just try to run them inside transactions.
-        // If one fails, the transaction rolls back, but we can't easily catch individual 'column already exists'
-        // errors without aborting the transaction.
-        // A safer approach for SQLite migration from version 0 (unknown) is to try adding columns one by one and ignore errors,
-        // OR rely on the fact that if user_version == 0, it MIGHT be a fresh DB.
-        // Let's implement the 3-Tier system properly.
+        // Run migrations inside transactions so a failed change rolls back. Column-add errors are
+        // ignored for backward compatibility.
     }
 
     if user_version < 2 {
@@ -716,5 +699,5 @@ pub fn init_db() -> Result<(), crate::error::AppError> {
 mod db_tests;
 
 #[cfg(test)]
-#[path = "db_tests_append.rs"]
-mod db_tests_append;
+#[path = "db_tests_integrity.rs"]
+mod db_tests_integrity;

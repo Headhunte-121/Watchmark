@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 use serde::{Deserialize, Deserializer, Serialize};
 
 fn deserialize_to_i32<'de, D>(deserializer: D) -> Result<i32, D::Error>

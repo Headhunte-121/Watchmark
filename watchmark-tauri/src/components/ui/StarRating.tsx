@@ -51,13 +51,11 @@ export function StarRating({ rating, onChange }: StarRatingProps) {
             onMouseMove={(e) => handleMouseMove(e, index)}
             onClick={(e) => handleClick(e, index)}
           >
-            {/* Background Empty Star */}
             <Star
               className={cn("absolute inset-0 w-5 h-5", rating === null && hoverRating === null ? "text-white/40" : "text-gray-500")}
               fill="none"
               strokeWidth={1.5}
             />
-            {/* Foreground Fill */}
             {!isEmpty && (
               <div
                 className="absolute inset-0 overflow-hidden"

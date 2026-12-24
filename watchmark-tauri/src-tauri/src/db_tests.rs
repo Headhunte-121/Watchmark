@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 #[cfg(test)]
 mod tests {
     use rusqlite::{params, Connection};
@@ -115,13 +110,11 @@ mod tests {
     fn test_unique_constraint_cross_show() {
         let conn = setup_test_db();
 
-        // Insert S01E01 for Show A (media_id = 1)
         conn.execute(
             "INSERT INTO Episodes (media_id, season_num, ep_num, \"title\") VALUES (1, 1, 1, 'Show A - Pilot')",
             (),
         ).unwrap();
 
-        // Insert S01E01 for Show B (media_id = 2)
         let result = conn.execute(
             "INSERT INTO Episodes (media_id, season_num, ep_num, \"title\") VALUES (2, 1, 1, 'Show B - Pilot')",
             (),
@@ -146,19 +139,16 @@ mod tests {
     fn test_sorting_specials() {
         let conn = setup_test_db();
 
-        // Insert a normal season episode
         conn.execute(
             "INSERT INTO Episodes (media_id, season_num, ep_num, \"title\") VALUES (1, 1, 1, 'Season 1 Episode 1')",
             (),
         ).unwrap();
 
-        // Insert a special
         conn.execute(
             "INSERT INTO Episodes (media_id, season_num, ep_num, \"title\") VALUES (1, 0, 1, 'Special 1')",
             (),
         ).unwrap();
 
-        // Insert a normal season episode
         conn.execute(
             "INSERT INTO Episodes (media_id, season_num, ep_num, \"title\") VALUES (1, 1, 2, 'Season 1 Episode 2')",
             (),
@@ -185,8 +175,6 @@ mod tests {
         // SQLite in-memory default doesn't turn on FKs
         conn.execute("PRAGMA foreign_keys = ON", ()).unwrap();
 
-        // 1 Media
-        // Insert S01E01 for Show A
         conn.execute(
             "INSERT INTO Episodes (media_id, season_num, ep_num, \"title\") VALUES (1, 1, 1, 'Show A - Pilot')",
             (),
@@ -503,14 +491,14 @@ mod tests {
 }
 
 #[cfg(test)]
-mod feature_5_9_tests {
+mod legacy_history {
     use rusqlite::Connection;
 
     #[test]
     fn test_is_legacy_default_0() {
         let conn = Connection::open_in_memory().unwrap();
-        // Since we are not running full init_db in this specific unit test framework easily,
-        // we'll simulate the table creation with the new schema.
+        // Simulates table creation with the new schema because full init_db is not run in this
+        // unit test.
         conn.execute(
             "CREATE TABLE Episodes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -549,8 +537,7 @@ mod feature_5_9_tests {
 
         assert_eq!(is_legacy, 0);
 
-        // Test 2: Direct SQL Injection should force failure if trying to set NULL,
-        // or ensure SQLite catches the NOT NULL constraint if we try to insert NULL.
+        // Verifies SQLite rejects NULL for is_legacy due to the NOT NULL constraint.
         let result = conn.execute(
             "INSERT INTO History (episode_id, is_legacy) VALUES (1, NULL)",
             (),
@@ -610,7 +597,7 @@ mod feature_5_9_tests {
 }
 
 #[cfg(test)]
-mod feature_5_6_tests {
+mod file_names {
 
     use crate::scanner::{clean_anime_release_tags, is_too_generic};
     use rusqlite::Connection;
@@ -647,8 +634,7 @@ mod feature_5_6_tests {
     #[test]
     fn test_unmatched_files_schema() {
         let conn = Connection::open_in_memory().unwrap();
-        // Since we are running outside the regular init, we manually run the CREATE logic here
-        // or just verify that our query structure is sound.
+        // Manually runs CREATE logic because this test runs outside the regular init.
         conn.execute(
             "CREATE TABLE IF NOT EXISTS Unmatched_Files (
                 file_path TEXT PRIMARY KEY,
@@ -688,7 +674,7 @@ mod feature_5_6_tests {
 }
 
 #[cfg(test)]
-mod feature_5_7_tests {
+mod release_dates {
     use rusqlite::Connection;
 
     fn setup_test_db() -> Connection {
@@ -805,7 +791,7 @@ mod feature_5_7_tests {
 }
 
 #[cfg(test)]
-mod feature_5_7_tests_2 {
+mod tmdb_dates {
 
     #[test]
     fn test_tmdb_parsing_and_padding() {
@@ -838,7 +824,7 @@ mod feature_5_7_tests_2 {
 }
 
 #[cfg(test)]
-mod feature_5_10_tests {
+mod ratings {
     use rusqlite::Connection;
 
     fn setup_test_db() -> Connection {
@@ -956,7 +942,7 @@ mod feature_5_10_tests {
 }
 
 #[cfg(test)]
-mod feature_5_11_tests {
+mod rating_storage {
     use rusqlite::Connection;
 
     fn setup_test_db() -> Connection {
@@ -976,18 +962,15 @@ mod feature_5_11_tests {
         conn
     }
 
-    // Refactored to test the actual rounding function/logic directly if possible,
-    // or simulate the exact payload. Since we can't easily mock the reqwest
-    // client in `tmdb.rs` without a complex setup, we will define the
-    // sanitization step as a local pure function representation here to avoid tautology,
-    // and verify the SQLite storage handles the output type correctly.
+    // Defines a local pure-function representation of vote-average sanitization to verify
+    // SQLite storage handles the output type.
 
     fn sanitize_vote_average(raw_vote: f64) -> f64 {
         (raw_vote * 10.0).round() / 10.0
     }
 
     #[test]
-    fn test_the_333_test() {
+    fn test_average_rounding() {
         let conn = setup_test_db();
         let raw_val = 7.66666666;
         let processed_val = sanitize_vote_average(raw_val);
@@ -1091,7 +1074,7 @@ mod feature_5_11_tests {
     }
 }
 #[cfg(test)]
-mod tests_feature_5_12 {
+mod empty_library {
 
     use rusqlite::Connection;
 
@@ -1111,7 +1094,7 @@ mod tests_feature_5_12 {
 }
 
 #[cfg(test)]
-mod tests_feature_5_13 {
+mod sessions {
 
     use rusqlite::{params, Connection};
     use uuid::Uuid;
@@ -1163,7 +1146,7 @@ mod tests_feature_5_13 {
     }
 
     #[test]
-    fn test_long_nap_threshold() {
+    fn test_long_break_starts_a_new_session() {
         // Simulates the exact 6 hour threshold wall
         let last_timestamp = 1000000;
         let current_timestamp = last_timestamp + 21600; // Exact 6 hours

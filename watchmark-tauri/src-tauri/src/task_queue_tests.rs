@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 use rusqlite::Connection;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -93,7 +88,6 @@ fn test_primary_key_collision_batch_rollback() {
 
     let _batch = DbAction::Batch(vec![action1, action2]);
 
-    // In our worker logic, we do:
     let _ = crate::task_queue::DbTaskQueue::new_for_tests(); // just to clear unused warning
 
     // We can't access `execute_action_inner` directly since it's private to the module,

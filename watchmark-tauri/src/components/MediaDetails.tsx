@@ -288,7 +288,6 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
             })()}
           </div>
 
-
           <div className="flex items-center gap-4 mb-3 text-sm font-bold tracking-wider flex-wrap">
             <span className={`px-3 py-1 rounded-md backdrop-blur-md text-white ${data.type === 'Unknown' ? 'bg-red-500/80' : 'bg-white/10'}`}>
               {data.type}
@@ -315,7 +314,6 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
               </div>
             </div>
           </div>
-
 
             {data.networks && data.networks.trim() !== "" && (
               <div className="flex items-center text-muted bg-white/5 px-3 py-1 rounded-md text-xs font-bold border border-white/10 uppercase">
@@ -505,7 +503,6 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
         </motion.div>
       </div>
 
-      {/* Episodes List (Mocked structure) */}
       <div className="mt-16 px-12">
         {/* Season Tabs */}
 
@@ -551,7 +548,6 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
             ))}
           </div>
         )}
-
 
         <div className="flex flex-col w-full min-h-[60vh]">
           {data.episodes?.filter((ep: any) => ep.season_num === activeSeason).length === 0 ? (
@@ -770,11 +766,7 @@ function EpisodeRow({ ep, data, setContextMenu, processingRef, setCompletedCount
                               filePath: ep.file_path,
                               lastPosition: ep.last_position,
                             }).catch(e => {
-                                if (e === "VLC_AUTH_ERROR") {
-                                  toast.error("VLC Authentication Error: Failed to inject dynamic password or bind to port.", { duration: 8000 });
-                                } else {
-                                  toast.error(`VLC Launch Failed: ${e}`);
-                                }
+                                toast.error(`VLC Launch Failed: ${e}`);
                             });
                           }}
                           className="w-12 h-12 flex items-center justify-center rounded-full bg-[#FF6B00] text-white shadow-[0_0_10px_rgba(255,107,0,0.3)] transition-shadow"

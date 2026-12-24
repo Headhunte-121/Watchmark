@@ -85,7 +85,6 @@ export interface HistoryPage {
 /** Which plays the tab shows. The timeline and the calendar always share it. */
 export interface HistoryQuery {
   filter: HistoryFilter;
-  /** Show one title only. */
   media: { id: number; title: string } | null;
   search: string;
 }

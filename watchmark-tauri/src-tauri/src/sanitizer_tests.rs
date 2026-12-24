@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 use crate::models::{DashboardData, Episode, Media};
 use crate::sanitizer::{calculate_progress_percentage, sanitize_date, sanitize_text};
 use serde_json::json;
@@ -52,8 +47,7 @@ fn test_html_tag_injection() {
 
 #[test]
 fn test_zero_minute_short() {
-    // The "0-Minute" Short: Add a file that is 45 seconds long but stored as 0 minutes in the DB.
-    // Verify the UI progress bar renders a "0%" or "1%" state rather than NaN
+    // Verify the progress bar renders 0% or 1% rather than NaN when runtime is 0 minutes.
     let progress = calculate_progress_percentage(45, 0); // 45 seconds played, 0 minutes runtime
     assert_eq!(progress, 0.0);
 }
@@ -102,7 +96,6 @@ fn test_orphaned_local_file() {
     // Orphaned Local File: Simulate an entry in Local_Files that points to a non-existent episode_id.
     // Verify the Rust "Join" logic handles the missing parent gracefully and provides a "Null-Object" placeholder for the Episode
 
-    // In our models, missing fields will use serde(default) and provide empty strings/0s instead of throwing errors.
     let orphaned_json = json!({
         "id": 1,
         "media_id": 100,

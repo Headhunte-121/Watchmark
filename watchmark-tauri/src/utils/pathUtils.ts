@@ -4,10 +4,8 @@ export function formatWindowsPath(path: string): string {
   // Aggressively replace all forward slashes with backslashes
   let formatted = path.replace(/\//g, '\\');
 
-  // Handle multiple consecutive slashes (e.g., C:\\\\Movies -> C:\Movies)
-  // Be careful not to replace network shares (e.g., \\Server\Share)
-  // We can reduce any sequence of backslashes greater than 2 to a single backslash
-  // Then we can check if it starts with \\ for network drives.
+  // Reduce sequences of more than two backslashes to one. Preserve the first two backslashes
+  // for network paths.
 
   if (formatted.startsWith('\\\\')) {
     // Network path: preserve the first two backslashes, normalize the rest

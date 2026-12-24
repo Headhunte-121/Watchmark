@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 use crate::error::AppError;
 use crate::network::NetworkManager;
 use reqwest_middleware::Error as MiddlewareError;
@@ -22,19 +17,17 @@ async fn test_https_enforcement() {
 }
 
 #[cfg(test)]
-mod tests_feature_3_3 {
+mod search {
     use crate::tmdb::search_media;
 
-    // TMDB requires a valid key to actually hit the network in tests.
-    // If TMDB_API_KEY is not set, we skip the test or mock it, but for integration
-    // it's best to check for the env var.
+    // TMDB needs a real key. Without TMDB_API_KEY in the environment, skip the test.
 
     fn get_api_key() -> Option<String> {
         std::env::var("TMDB_API_KEY").ok()
     }
 
     #[tokio::test]
-    async fn test_same_name_collision_scream() {
+    async fn test_titles_sharing_a_name() {
         if let Some(key) = get_api_key() {
             let results = search_media(&key, "Scream", None, 1).await.unwrap();
             let mut found_movie = false;
@@ -60,11 +53,9 @@ mod tests_feature_3_3 {
     }
 
     #[tokio::test]
-    async fn test_actor_name_search_brad_pitt() {
+    async fn test_search_by_actor() {
         if let Some(key) = get_api_key() {
             let results = search_media(&key, "Brad Pitt", None, 1).await.unwrap();
-            // We should get a list of movies/shows Brad Pitt is known for
-            // rather than failing or returning empty.
             assert!(
                 !results.is_empty(),
                 "Expected 'known_for' to be flattened into results"
@@ -128,11 +119,8 @@ mod tests_feature_3_3 {
 
 #[tokio::test]
 async fn test_error_mapping() {
-    // Generate a timeout error to test the mapping
     let _network_manager = NetworkManager::new();
 
-    // We can simulate a timeout by setting a very short timeout and hitting a slow endpoint,
-    // or just checking if AppError::NetworkTimeout serializes properly as required by React.
     let timeout_err = AppError::NetworkTimeout;
     let serialized = serde_json::to_string(&timeout_err).unwrap();
     assert!(serialized.contains(r#""code":"TIMEOUT""#));

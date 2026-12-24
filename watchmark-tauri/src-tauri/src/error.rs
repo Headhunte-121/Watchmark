@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 use serde::{Serialize, Serializer};
 use thiserror::Error;
 
@@ -119,13 +114,7 @@ impl Serialize for AppError {
                     _ => unreachable!(),
                 };
 
-                // For backward compatibility with existing errors that are just strings,
-                // we can return an object or just string. Based on user's instruction,
-                // we're modifying the new ones to be objects, and the old ones could
-                // either stay as strings or be wrapped in an object.
-                // Since Tauri automatically serializes `Result::Err` as the JSON payload,
-                // React normally expects a string or object.
-                // Let's return the string for backwards compatibility.
+                // Return the error message as a string for backward compatibility with existing errors.
                 serializer.serialize_str(&message)
             }
         }

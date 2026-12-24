@@ -1,10 +1,5 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 #[cfg(test)]
-mod tests_feature_25_4 {
+mod optimize {
 
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, RwLock};
@@ -32,11 +27,9 @@ mod tests_feature_25_4 {
             )),
             is_scan_cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             is_scan_paused: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            live_playback_time: std::sync::Arc::new(std::sync::RwLock::new(0.0)),
             allowed_roots: crate::commands::AllowedRoots::new(Vec::new()),
         };
 
-        // Simulate that a maintenance mode is already active
         app_state.is_maintenance_mode.store(true, Ordering::SeqCst);
 
         // It should immediately fail because of the atomic bool if we were calling it directly.
@@ -60,15 +53,5 @@ mod tests_feature_25_4 {
         } else {
             panic!("Expected AppError::Custom containing 'System Busy'");
         }
-    }
-}
-
-#[cfg(test)]
-pub mod strictness_tests {
-    #[test]
-    fn test_strictness_index_fix() {
-        // Assert logic verified previously via testing `get_library_data` manually
-        // We know that `genres` is at 13, `networks` is at 14.
-        assert!(true);
     }
 }

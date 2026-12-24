@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, RwLock};
@@ -12,7 +7,7 @@ use crate::commands::AppState;
 use crate::models::Settings;
 
 #[tokio::test]
-async fn test_feature_3_2_api_key_sanitization() {
+async fn test_api_key_sanitization() {
     let settings = Arc::new(RwLock::new(Settings::default()));
     let (tx, _rx) = mpsc::channel(1);
     let _state = AppState {
@@ -29,7 +24,6 @@ async fn test_feature_3_2_api_key_sanitization() {
         failed_image_syncs: Arc::new(RwLock::new(std::collections::HashSet::new())),
         is_scan_cancelled: Arc::new(AtomicBool::new(false)),
         is_scan_paused: Arc::new(AtomicBool::new(false)),
-        live_playback_time: std::sync::Arc::new(std::sync::RwLock::new(0.0)),
         allowed_roots: crate::commands::AllowedRoots::new(Vec::new()),
     };
 
@@ -48,8 +42,7 @@ async fn test_feature_3_2_api_key_sanitization() {
 }
 
 #[test]
-fn test_feature_3_2_rate_limit_retry_math() {
-    // Tests the regex/string splitting for extracting the Retry-After header logic.
+fn test_rate_limit_retry_delay() {
     let err_str = "RATE_LIMIT:15";
     assert!(err_str.starts_with("RATE_LIMIT:"));
     let parts: Vec<&str> = err_str.split(':').collect();

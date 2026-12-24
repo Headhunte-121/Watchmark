@@ -111,7 +111,6 @@ export const useAppStore = create<AppState>()(
       } else {
         const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         mode = !prefersReducedMotion;
-        // Optionally save this back if it's the first run
       }
       set({ isCinemaMode: mode, initialized: true });
     } catch (e) {

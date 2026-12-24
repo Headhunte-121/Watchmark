@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
@@ -181,13 +176,7 @@ pub async fn search_media(
             );
             let _original_language = item["original_language"].as_str().unwrap_or("xx"); // random default if missing
 
-            // Note: search/multi does not easily return all images.
-            // But if TMDB provides null for poster_path under en-US, we can't fetch it without an extra request.
-            // Wait, TMDB generally provides a poster_path even if we request en-US and there is none, it falls back.
-            // The prompt says "if the en-US poster is null, the Rust backend must immediately check the original_language field."
-            // This might just mean making an extra call, or using include_image_language if possible.
-            // Actually, in search we don't have include_image_language. The prompt says "When fetching metadata" which could refer to get_media_details.
-            // Let's implement it here just in case. Since search returns the main poster, we'll use it directly. If it's empty, we might not be able to easily fetch the original without a separate request. Let's just use what's returned here.
+            // search/multi may return a null poster_path. If empty, the code sets poster_path to null.
 
             let poster = item["poster_path"].as_str().unwrap_or("");
             if poster.is_empty() {
@@ -902,14 +891,12 @@ pub async fn download_image(
                     if is_pseudo_backdrop {
                         // Secondary Fallback: Process poster into a pseudo-backdrop
                         if let Ok(mut img) = image::load_from_memory(&bytes) {
-                            // Center-crop to 16:9 and horizontal expansion
                             let (width, height) = img.dimensions();
                             use image::GenericImageView;
 
                             // Calculate 16:9 dimensions based on original width
                             let target_height = (width as f32 * 9.0 / 16.0).round() as u32;
 
-                            // If the calculated height is smaller than the original, we can crop safely
                             if target_height <= height {
                                 let y_offset = (height - target_height) / 2;
                                 let cropped = img.crop(0, y_offset, width, target_height);
@@ -921,7 +908,7 @@ pub async fn download_image(
                                     }
                                 }
                             } else {
-                                // Just save it anyway if math is weird
+                                // Save the image even if the crop calculation is invalid.
                                 if let Ok(_) =
                                     img.save_with_format(&tmp_local_path, image::ImageFormat::Jpeg)
                                 {
@@ -956,12 +943,12 @@ pub async fn download_image(
 }
 
 #[cfg(test)]
-#[path = "tmdb_tests_3_4.rs"]
-mod tmdb_tests_3_4;
+#[path = "tmdb_tests_mapping.rs"]
+mod tmdb_tests_mapping;
 
 #[cfg(test)]
-#[path = "tmdb_tests_3_5.rs"]
-mod tmdb_tests_3_5;
+#[path = "tmdb_tests_movies.rs"]
+mod tmdb_tests_movies;
 
 lazy_static::lazy_static! {
     pub static ref GLOBAL_IMAGE_SEMAPHORE: tokio::sync::Semaphore = tokio::sync::Semaphore::new(5);

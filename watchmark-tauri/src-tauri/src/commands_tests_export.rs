@@ -1,10 +1,5 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 #[cfg(test)]
-mod tests_feature_25_2 {
+mod export {
     use crate::task_queue::DbTaskQueue;
     use std::fs;
     use std::sync::Arc;
@@ -25,7 +20,6 @@ mod tests_feature_25_2 {
         let (tx, rx) = std::sync::mpsc::channel();
 
         db_queue.push_high_priority(move |conn| {
-            // Write some dummy data so we can verify the export worked
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS TestTable (id INTEGER PRIMARY KEY)",
                 [],
@@ -44,7 +38,6 @@ mod tests_feature_25_2 {
 
         assert!(target_path.exists());
 
-        // Open the exported db to verify
         let exported_conn = rusqlite::Connection::open(&target_path).unwrap();
         let count: i32 = exported_conn
             .query_row("SELECT COUNT(*) FROM TestTable", [], |r| r.get(0))

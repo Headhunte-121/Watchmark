@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 use lazy_static::lazy_static;
 use std::collections::HashMap;
 use std::sync::RwLock;
@@ -14,18 +9,26 @@ use tracing_subscriber::{
 
 use crate::db::get_app_data_dir;
 
+/// Code in main.rs logs under the name of the crate itself.
+const CRATE_NAME: &str = "watchmark_tauri";
+const MAIN_MODULE: &str = "watchmark_tauri::main";
+
+/// The modules whose log level can be set on its own in Settings.
 pub const CORE_MODULES: &[&str] = &[
-    "watchmark_tauri_lib::main",
-    "watchmark_tauri_lib::db",
-    "watchmark_tauri_lib::scanner",
-    "watchmark_tauri_lib::tmdb",
-    "watchmark_tauri_lib::vlc",
-    "watchmark_tauri_lib::commands",
-    "watchmark_tauri_lib::settings",
-    "watchmark_tauri_lib::network",
-    "watchmark_tauri_lib::task_queue",
-    "watchmark_tauri_lib::backup",
-    "watchmark_tauri_lib::sanitizer",
+    MAIN_MODULE,
+    "watchmark_tauri::db",
+    "watchmark_tauri::scanner",
+    "watchmark_tauri::tmdb",
+    "watchmark_tauri::vlc",
+    "watchmark_tauri::commands",
+    "watchmark_tauri::settings",
+    "watchmark_tauri::network",
+    "watchmark_tauri::task_queue",
+    "watchmark_tauri::backup",
+    "watchmark_tauri::sanitizer",
+    "watchmark_tauri::season_import",
+    "watchmark_tauri::auto_updater",
+    "watchmark_tauri::filesystem_guard",
 ];
 
 lazy_static! {
@@ -108,9 +111,12 @@ pub fn build_filter_string(global_level: &str, module_logs: &HashMap<String, Str
         _ => "info".to_string(),
     };
 
-    // Apply global level to both possible crate names
-    directives.push(format!("watchmark_tauri={}", g_level));
-    directives.push(format!("watchmark_tauri_lib={}", g_level));
+    // Name every module, so that a level chosen for main.rs, which is set on the crate
+    // itself, doesn't carry over to the others.
+    directives.push(format!("{}={}", CRATE_NAME, g_level));
+    for module in CORE_MODULES.iter().filter(|m| **m != MAIN_MODULE) {
+        directives.push(format!("{}={}", module, g_level));
+    }
 
     // As a fallback for any other uncaught internal modules, we also set the global default
     directives.push(format!("{}", g_level));
@@ -124,7 +130,8 @@ pub fn build_filter_string(global_level: &str, module_logs: &HashMap<String, Str
     for (module, level) in module_logs {
         let level_lower = level.to_lowercase();
         if ["off", "error", "warn", "info", "debug", "trace"].contains(&level_lower.as_str()) {
-            directives.push(format!("{}={}", module, level_lower));
+            let target = if module == MAIN_MODULE { CRATE_NAME } else { module.as_str() };
+            directives.push(format!("{}={}", target, level_lower));
         }
     }
 
@@ -150,12 +157,11 @@ mod tests {
     #[test]
     fn test_build_filter_string() {
         let mut modules = HashMap::new();
-        modules.insert("watchmark_tauri_lib::db".to_string(), "debug".to_string());
+        modules.insert("watchmark_tauri::db".to_string(), "debug".to_string());
 
         let filter = build_filter_string("info", &modules);
         assert!(filter.contains("watchmark_tauri=info"));
-        assert!(filter.contains("watchmark_tauri_lib=info"));
         assert!(filter.contains("info"));
-        assert!(filter.contains("watchmark_tauri_lib::db=debug"));
+        assert!(filter.contains("watchmark_tauri::db=debug"));
     }
 }

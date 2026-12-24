@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 use std::fs::File;
 use std::hash::Hasher;
 use std::io::{Read, Seek, SeekFrom};
@@ -19,7 +14,6 @@ pub fn compute_sparse_hash(file_path: &Path) -> std::io::Result<String> {
 
     let mut hasher = XxHash64::with_seed(0);
 
-    // We sample up to 1MB chunks
     let chunk_size: u64 = 1024 * 1024;
     let mut buffer = vec![0u8; chunk_size as usize];
 
@@ -29,17 +23,14 @@ pub fn compute_sparse_hash(file_path: &Path) -> std::io::Result<String> {
         file.read_to_end(&mut full_buffer)?;
         hasher.write(&full_buffer);
     } else {
-        // 1. Read first 1MB
         let n1 = file.read(&mut buffer)?;
         hasher.write(&buffer[..n1]);
 
-        // 2. Read middle 1MB
         let middle_offset = file_size / 2 - chunk_size / 2;
         file.seek(SeekFrom::Start(middle_offset))?;
         let n2 = file.read(&mut buffer)?;
         hasher.write(&buffer[..n2]);
 
-        // 3. Read last 1MB
         let last_offset = file_size - chunk_size;
         file.seek(SeekFrom::Start(last_offset))?;
         let n3 = file.read(&mut buffer)?;

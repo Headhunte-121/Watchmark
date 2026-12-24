@@ -8,7 +8,6 @@ import { invoke } from '@tauri-apps/api/core';
  * Also pipes all logs to the Rust backend so they appear centrally in the terminal.
  */
 
-// Helper to push logs to backend
 const logToBackend = (level: string, message: string, context?: any) => {
     const isBrowserOnly = !(window as any).__TAURI_INTERNALS__ && !(window as any).__TAURI_IPC__;
     if (isBrowserOnly) return; // Running in simple browser mode, backend invoke won't work

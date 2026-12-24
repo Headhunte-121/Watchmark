@@ -7,6 +7,7 @@ import { Star, Library as LibraryIcon, Film } from "lucide-react";
 import { formatLocaleDate } from "../utils/dateFormatter";
 import { useAppStore } from "../store/useAppStore";
 import { useAsyncInvoke } from "../hooks/useAsyncInvoke";
+import { LoadError } from "./ui/LoadError";
 import { SafeImage } from "./ui/SafeImage";
 import { VirtualPoster } from "./ui/VirtualPoster";
 import { NewSeasonBadge } from "./ui/NewSeasonBadge";
@@ -15,6 +16,8 @@ import { NewEpisodeBadges } from "./ui/NewEpisodeBadges";
 export default function Library({ type, onMediaSelect, refreshTrigger, searchQuery = "", onSearchQueryChange }: any) {
   const { isCinemaMode, libraryPreferences, setLibraryPreference } = useAppStore();
   const [data, setData] = useState<any[]>([]);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "failed">("loading");
+  const [retry, setRetry] = useState(0);
   const asyncInvoke = useAsyncInvoke();
 
   const currentType = type === "TV" ? "TV" : "Movie";
@@ -33,11 +36,15 @@ export default function Library({ type, onMediaSelect, refreshTrigger, searchQue
       .then((res: any) => {
         if (res) {
           setData(res);
+          setLoadState("ready");
           isDataLoadedRef.current = true;
         }
       })
-      .catch(e => logger.error("Failed to fetch library data", e));
-  }, [type, sortBy, hideCompleted, refreshTrigger, asyncInvoke]);
+      .catch(e => {
+        logger.error("Failed to fetch library data", e);
+        setLoadState("failed");
+      });
+  }, [type, sortBy, hideCompleted, refreshTrigger, retry, asyncInvoke]);
 
   useLayoutEffect(() => {
     if (isDataLoadedRef.current && !searchQuery) {
@@ -76,6 +83,10 @@ export default function Library({ type, onMediaSelect, refreshTrigger, searchQue
   );
 
   const isDbEmpty = data.length === 0;
+
+  if (isDbEmpty && loadState === "failed") {
+    return <LoadError title={type === "TV" ? "Couldn't load your TV shows" : "Couldn't load your movies"} onRetry={() => { setLoadState("loading"); setRetry(n => n + 1); }} />;
+  }
 
   return (
     <div className="px-6 py-24 pb-24 max-w-[1800px] mx-auto">
@@ -246,7 +257,7 @@ export default function Library({ type, onMediaSelect, refreshTrigger, searchQue
             );
           })}
         </AnimatePresence>
-        {filteredData.length === 0 && (
+        {filteredData.length === 0 && loadState !== "loading" && (
           <div className="col-span-full flex flex-col items-center justify-center min-h-[400px] w-full py-20 text-center">
             {isDbEmpty ? (
               <>

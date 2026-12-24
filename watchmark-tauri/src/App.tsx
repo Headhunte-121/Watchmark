@@ -70,7 +70,6 @@ function App() {
   // Focus state for applying native signal (grayscale/opacity) when out of focus
   const [isFocused, setIsFocused] = useState(true);
 
-
   useEffect(() => {
     logger.app("WatchMark Frontend successfully mounted.");
     initializeSettings();
@@ -112,7 +111,7 @@ function App() {
     });
 
     const unlistenSessionEnded = listen("vlc-session-ended", () => {
-      // 4.16.2 Global UI Invalidation (No-Refresh Sync)
+      // A session ended: refresh everything that shows progress.
       setRefreshTrigger(prev => prev + 1);
       useAppStore.getState().bumpHistoryVersion();
     });
@@ -301,8 +300,7 @@ function App() {
           logger.navTo(`'${navItems.find(i => i.id === view)?.label || view}' Tab`);
       }
 
-      // 13.1 Dedicated 'History' sidebar routing tab View Reset command
-      // (kept when coming back from a title opened in History)
+      // Clear the global search query when navigating to the History tab from another view.
       if (view === "history" && currentView !== "history") {
           setGlobalSearchQuery("");
       }
@@ -335,9 +333,6 @@ function App() {
   const cancelNavigation = () => {
       setPendingNavigation(null);
   };
-
-
-
 
   return (
     <MotionConfig transition={isCinemaMode ? { type: "spring", stiffness: 300, damping: 30 } : { duration: 0 }}>
@@ -521,7 +516,7 @@ function App() {
             className="flex-1 max-w-xl px-4 mx-auto hidden md:block z-10"
           >
             <div className="relative">
-              <Icon icon={Search} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 w-4 h-4" />
+              <Icon icon={Search} className="pointer-events-none absolute left-4 top-1/2 z-10 -translate-y-1/2 text-gray-500 w-4 h-4" />
               <input
                 type="text"
                 placeholder={isSearchingHistory ? "Search your history" : "Quick Search..."}
@@ -563,7 +558,6 @@ function App() {
           }}
         >
 
-          {/* Mobile search bar if needed, shown conditionally or stacked */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -574,7 +568,7 @@ function App() {
             className="md:hidden p-4 mt-16"
           >
              <div className="relative">
-              <Icon icon={Search} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 w-4 h-4" />
+              <Icon icon={Search} className="pointer-events-none absolute left-4 top-1/2 z-10 -translate-y-1/2 text-gray-500 w-4 h-4" />
               <input
                 type="text"
                 placeholder={isSearchingHistory ? "Search your history" : "Quick Search..."}

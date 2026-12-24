@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 use chrono::NaiveDate;
 use regex::Regex;
 use std::sync::OnceLock;
@@ -27,7 +22,7 @@ pub fn sanitize_date(raw_date: &str) -> (String, bool, bool) {
         return ("0000-00-00".to_string(), false, false);
     }
 
-    // Handle "Year Only" bug
+    // A four-digit year is normalized to January 1st of that year.
     if trimmed.len() == 4 {
         if trimmed.parse::<i32>().is_ok() {
             return (format!("{}-01-01", trimmed), false, true);
@@ -36,7 +31,6 @@ pub fn sanitize_date(raw_date: &str) -> (String, bool, bool) {
         }
     }
 
-    // Handle normal valid date
     if let Ok(parsed) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
         return (parsed.format("%Y-%m-%d").to_string(), true, true);
     }
@@ -54,7 +48,6 @@ pub fn sanitize_text(raw_text: &str, fallback: &str) -> String {
     // Convert to owned String to avoid returning a reference from the regex replace
     let mut cleaned = no_html.into_owned();
 
-    // If it's just spaces/newlines, clean it out entirely
     if space_regex().is_match(&cleaned) {
         cleaned.clear();
     }
@@ -77,7 +70,6 @@ pub fn calculate_progress_percentage(last_position: i32, runtime: i32) -> f64 {
 
     let progress = (last_position as f64 / (safe_runtime as f64 * 60.0)) * 100.0;
 
-    // Clamp between 0.0 and 100.0
     if progress < 0.0 {
         0.0
     } else if progress > 100.0 {

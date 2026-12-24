@@ -1,8 +1,3 @@
-// WATCHMARK TRACING DIRECTIVE:
-// 1. Use tracing::instrument on all public commands/logic blocks.
-// 2. Prefer structured logging: info!(action = "...", id = ?, "Message").
-// 3. No raw println! allowed.
-
 use crate::db::{get_db_connection, init_db};
 use rusqlite::params;
 use std::sync::Once;
@@ -55,10 +50,8 @@ fn test_get_media_details_db_handles_null_episode_data_safely_no_panics() {
         media_id
     };
 
-    // The explicit query selection and the Option-wrapped mappings should prevent rusqlite panics
-    // here when it processes the mostly-NULL row.
-    // Instead of using Tauri's builder to construct a fake AppHandle, we can directly
-    // verify the query logic using a raw connection.
+    // The explicit query selection and Option-wrapped mappings prevent rusqlite panics when
+    // processing the mostly-NULL row.
 
     let conn = get_db_connection().unwrap();
 
@@ -76,6 +69,5 @@ fn test_get_media_details_db_handles_null_episode_data_safely_no_panics() {
     let backdrop_fallback: Option<String> = row.get(17).unwrap_or_default();
     assert_eq!(backdrop_fallback, None);
 
-    // Removing the full command execution since we mocked the inner DB check directly,
-    // avoiding the dependency on Tauri AppHandle context which isn't available easily in rust tests
+    // The inner DB check is verified directly without Tauri AppHandle context.
 }

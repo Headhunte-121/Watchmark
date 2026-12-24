@@ -131,8 +131,6 @@ function friendlyPlayError(e: unknown): string {
   return `Couldn't start VLC: ${raw}`;
 }
 
-// ---------------------------------------------------------------------------
-
 interface HistoryProps {
   onNavigateToMedia: (mediaId: number, seasonNum?: number) => void;
   /** Text in the app's header search, which searches history on this tab. */
@@ -412,8 +410,6 @@ export default function History({ onNavigateToMedia, searchQuery, onClearSearch,
     observer.observe(target);
     return () => observer.disconnect();
   }, [hasMore, status, loadMoreFailed, loadMore, groups.length]);
-
-  // ------------------------------------------------------------------ actions
 
   const applyQuery = useCallback(
     (change: Partial<HistoryQuery>) => {
