@@ -1,6 +1,6 @@
 # Development process
 
-WatchMark was built as a student project between March and November 2026 (around 530 commits). Most of the code was written by AI coding agents (Google's Jules and Antigravity, and later Claude Code), with me planning the work, setting the rules, reviewing changes and testing the app. This page explains how that worked, what it got right, and where it fell short.
+WatchMark is a student project, in development since March 2026 (over 550 commits so far). Most of the code was written by AI coding agents (Google's Jules and Antigravity, and later Claude Code), with me planning the work, setting the rules, reviewing changes and testing the app. This page explains how that worked, what it got right, and where it fell short.
 
 ## Planning
 
@@ -76,7 +76,7 @@ The project still relies mostly on compile checks and manual testing; see [Testi
 
 ### Tracking VLC without wasting CPU
 - **Problem:** following another program's playback usually means a loop that polls constantly.
-- **Approach:** VLC runs as a child process managed by Tokio. The tracking task waits for either the process to exit or the next 5-second poll, and does nothing in between. VLC's HTTP interface is bound to `127.0.0.1` on a free port with a random password per session.
+- **Approach:** VLC runs as a child process managed by Tokio. The tracking task waits for either the process to exit or the next poll, once a second, and does nothing in between. VLC's HTTP interface is bound to `127.0.0.1` on a free port with a random password per session.
 - **Result:** tracking adds no noticeable CPU load while you watch.
 
 ### Choosing what to show in the spotlight
