@@ -111,7 +111,7 @@ Choose a folder in Settings (or press `Ctrl+Shift+S`) and WatchMark scans it in 
 **What is scanned**
 - Folders up to 15 levels deep.
 - Only the file extensions listed in Settings (configurable).
-- Hidden files, partial downloads (`.part`) and files that are empty or fail a basic header check are skipped.
+- Hidden files, unfinished files (`.part`) and files that are empty or fail a basic header check are skipped.
 - `.lnk` shortcuts and symlinks are followed to their targets, with loop detection.
 - Windows paths longer than 260 characters and network shares are supported. Folders you don't have permission to read are skipped and logged.
 

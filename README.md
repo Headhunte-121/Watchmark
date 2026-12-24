@@ -12,7 +12,13 @@
 
 **A local-first desktop watch tracker for people who play their own video files in VLC: it remembers where you stopped, marks episodes watched and keeps a diary of everything you've seen, with no server and no account.**
 
-Student project by **Nikhil Gavel** · Windows · Rust + Tauri + React · 537 commits, March–November 2026
+<img src="docs/images/history.webp" alt="Watch history: a day-by-day timeline of episodes next to a calendar filled with the posters of what was watched each day" width="900">
+
+<img src="docs/images/library.webp" alt="Movie library: a grid of posters with release years, personal ratings and watch progress" width="900">
+
+<sub>Shown with a sample library of public-domain films and Blender open movies (© Blender Foundation, CC BY). <a href="docs/images/CREDITS.md">Image credits</a></sub>
+
+Student project by **Nikhil Gavel** · Windows · Rust + Tauri + React · 550+ commits since March 2026
 
 [Features](#features) • [Getting started](#getting-started) • [Architecture](#architecture) • [Measured results](#measured-results) • [How it was built](#how-it-was-built) • [Limitations](#known-limitations) • [Documentation](docs/README.md)
 
@@ -20,7 +26,7 @@ Student project by **Nikhil Gavel** · Windows · Rust + Tauri + React · 537 co
 
 | | |
 | :--- | :--- |
-| **Download (Windows)** | [Latest release](https://github.com/Headhunte-121/Watchmark/releases/latest): installer (4.6 MB), MSI, or standalone `WatchMark.exe` (16.6 MB) |
+| **Download (Windows)** | [Latest release](https://github.com/Headhunte-121/Watchmark/releases/latest): installer (4.8 MB), MSI, or standalone `WatchMark.exe` (16.3 MB) |
 | **What's changed** | [CHANGELOG.md](CHANGELOG.md) |
 | **How it's built** | [docs/README.md](docs/README.md): features, system design, database schema, development process, testing |
 
@@ -32,13 +38,13 @@ WatchMark is a student project: a Windows desktop app that keeps a diary of what
 
 I built it because I watch a lot of locally stored shows and lectures and kept losing track of where I was. Media servers such as Plex or Jellyfin solve that, but they run as always-on services and are far more than I needed. WatchMark only runs while it's open and needs no server or account.
 
-The project was also a way to learn desktop application engineering end to end: a Rust backend, a React frontend, inter-process communication, a relational schema that evolves over time, and supervising an external process. It was developed between March and November 2026 with AI coding assistants under my direction; [How it was built](#how-it-was-built) explains how that worked and where it went wrong.
+The project was also a way to learn desktop application engineering end to end: a Rust backend, a React frontend, inter-process communication, a relational schema that evolves over time, and supervising an external process. It has been in development since March 2026 with AI coding assistants under my direction; [How it was built](#how-it-was-built) explains how that worked and where it went wrong.
 
 | | |
 | :--- | :--- |
 | **Status** | Active student project. Latest release: [v1.2.4](https://github.com/Headhunte-121/Watchmark/releases/latest) |
 | **Platform** | Windows 10 / 11 (the only platform tested) |
-| **Scope** | 49 backend commands, 18 schema migrations |
+| **Scope** | 53 backend commands, 21 schema versions |
 | **License** | MIT |
 
 ---
@@ -48,7 +54,8 @@ The project was also a way to learn desktop application engineering end to end: 
 ### Playback tracking with VLC
 - Launches VLC on the episode's file and resumes from the last saved position.
 - Follows playback through VLC's HTTP interface, bound to `127.0.0.1` on the first free port between 8080 and 8090 with a random per-session password.
-- Marks an episode **Completed** once you've watched 90% of it (for clips under five minutes, everything except the last 30 seconds). Otherwise it saves your position so you can resume.
+- Marks an episode **Completed** once you've watched 90% of it, or a percentage you choose (for clips under five minutes, everything except the last 30 seconds). Otherwise it saves your position so you can resume.
+- Measures the time you **actually** spent watching, next to the runtime of what you played. Breaks of up to 10 minutes count; leaving VLC paused in the background doesn't.
 - Ignores accidental launches: a play shorter than 5% of the episode is discarded rather than recorded.
 - Press Play on another episode while one is playing: the old one closes cleanly and the new one is tracked within about a quarter of a second.
 
@@ -58,17 +65,19 @@ The project was also a way to learn desktop application engineering end to end: 
 - A background check after launch picks up new seasons, newly scheduled episodes and changed air dates for shows you track.
 - Dashboard with a resume-focused spotlight, Continue Watching, Recently Added, Upcoming Airings and New Season alerts.
 - Personal 0–10 ratings, separate from the TMDB score.
-- A **New Season** badge on posters for 30 days after a show's next season premieres.
+- A **New Season** badge on posters for 30 days after a show's next season premieres, and tags for new episodes in your library and episodes that have recently aired.
 
 ### Local files and the Inbox
-- Scans folders recursively and matches files to episodes from common naming patterns (`S01E02`, `1x02`, anime-style release names, multi-episode files).
-- Handles Windows long paths, `.lnk` shortcuts and symlink loops, and skips hidden and partially downloaded files.
-- Files it can't match go to an **Inbox**, grouped by guessed title, where you match a whole group in one click or map files to episodes by hand.
+- Scans folders recursively and matches files to episodes from common naming patterns (`S01E02`, `1x02`, anime numbering, multi-episode files).
+- Handles Windows long paths, `.lnk` shortcuts and symlink loops, and skips hidden and unfinished files.
+- Files it can't match go to an **Inbox**, grouped by guessed title, where you match a whole group in one click or map files to episodes by hand. Files you remove from it stay removed, and you can bring them back.
+- Can scan your chosen folder automatically each time the app starts.
 
 ### Watch history
 - A timeline grouped by day, with consecutive episodes of the same show collapsed into binge sessions.
-- Each play shows when you watched it, how far you got, and how long after airing you watched it.
-- Filter by TV or movies, remove individual plays or whole sessions (with undo), or clear the history.
+- A calendar with the poster of what you watched each day, monthly totals and your most watched titles. Click a day to jump to it.
+- Each play shows when you watched it, how far you got, how long you really spent on it, and how long after airing you watched it.
+- Search your history, filter by TV or movies, remove individual plays or whole sessions (with undo), or clear the history.
 
 ### Restricted networks
 - Tells "offline" apart from "TMDB is blocked on this network", which some internet providers (for example Jio) do, by checking neutral test sites and TMDB separately.
@@ -140,8 +149,8 @@ graph LR
 
 ### What happens when you press Play
 1. **Launch.** The backend picks a free local port, starts VLC with its web interface bound to `127.0.0.1` and a fresh random password, and returns to the UI in about 20 ms.
-2. **Track.** A Tokio task waits on two things at once, VLC exiting or the next 5-second poll, and does nothing in between. It saves your position on pause, after a big jump, or every 5 minutes of playback.
-3. **Decide.** When VLC closes, the play is recorded as completed (90% or more), in progress, or discarded as an accidental launch (under 5%), and the history and dashboard refresh.
+2. **Track.** A Tokio task waits on two things at once, VLC exiting or the next one-second poll, and does nothing in between. It saves your position on pause, after a big jump, or every minute of playback.
+3. **Decide.** When VLC closes, the play is recorded as completed (90% or more, unless you changed it), in progress, or discarded as an accidental launch (under 5%), and the history and dashboard refresh.
 4. **Store.** Reads use their own read-only connections, so the UI never waits on a write; writes go through a single queue that retries when the database is busy.
 
 | Layer | Technology | Why |
@@ -164,7 +173,7 @@ watchmark-tauri/
     ├── src/             Rust backend (commands, db, vlc, scanner, tmdb, network, backup, ...)
     ├── capabilities/    Tauri permission configuration
     └── tauri.conf.json  App and installer configuration
-docs/                    Features, architecture, development process and testing
+docs/                    Features, architecture, development process, testing and screenshots
 AGENTS.md                Working rules given to the AI coding agents
 ```
 
@@ -181,7 +190,7 @@ Measured on one Windows 11 laptop while fixing the related bugs. Read them as in
 | Idle GPU use with animations on | **~70% → 0–1%** after removing a blur-heavy background animation |
 | Watch history paging | All 985 plays in a real database load across 21 pages, with no binge session split between pages |
 | Noticing TMDB is blocked | ~2 s after launch; recovers within one 15-second check once it's reachable |
-| Download size | 4.6 MB installer, 16.6 MB standalone executable |
+| Download size | 4.8 MB installer, 16.3 MB standalone executable |
 
 ---
 
@@ -205,7 +214,7 @@ What worked well: the Rust compiler and TypeScript's type checker catch a lot of
 
 ## Testing
 
-- **Rust unit tests** (about 90) cover the database layer, migrations, backups and restore, filename parsing, input sanitization, the task queue and parts of the TMDB client. They run against a temporary data folder, never your real library, and all pass as of v1.2.2.
+- **Rust unit tests** (87) cover the database layer, migrations, backups and restore, filename parsing, input sanitization, the task queue and parts of the TMDB client. They run against a temporary data folder, never your real library.
 - **Type checking** with `cargo check` and `tsc` runs on every change, and in CI on GitHub Actions.
 - **Manual testing** on Windows 11 covers the parts that are hard to unit test: VLC playback, the UI and real media folders. Recent fixes were also checked in the running app through the WebView DevTools protocol.
 
