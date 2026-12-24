@@ -18,7 +18,7 @@
 
 <sub>Shown with a sample library of public-domain films and Blender open movies (© Blender Foundation, CC BY). <a href="docs/images/CREDITS.md">Image credits</a></sub>
 
-Student project by **Nikhil Gavel** · Windows · Rust + Tauri + React · 550+ commits since March 2026
+Student project · Windows · Rust + Tauri + React · 550+ commits since March 2026
 
 [Features](#features) • [Getting started](#getting-started) • [Architecture](#architecture) • [Measured results](#measured-results) • [How it was built](#how-it-was-built) • [Limitations](#known-limitations) • [Documentation](docs/README.md)
 
