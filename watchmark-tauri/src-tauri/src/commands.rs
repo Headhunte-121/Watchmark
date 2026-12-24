@@ -627,6 +627,12 @@ pub async fn save_settings(
         *current_settings = settings.clone();
     }
 
+    crate::settings::set_metadata_language(&settings.language);
+    // The totals depend on how plays are grouped.
+    if let Ok(mut cache) = state.stats_cache.write() {
+        *cache = None;
+    }
+
     if let Err(e) = crate::logging::set_levels(&settings.global_log_level, &settings.module_logs) {
         tracing::error!(action = "save_settings", error = %e, "[APP] 🚨 Failed to apply dynamic tracing filter.");
     }
@@ -921,6 +927,27 @@ pub async fn prepare_restore(
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+pub struct RestoreResult {
+    /// Titles in the library afterwards.
+    pub titles: i64,
+    /// Why the backup wasn't restored, or `None` if it was.
+    pub error: Option<String>,
+}
+
+/// How the restore that ran at this start went. `None` if there was none or the
+/// UI has already asked.
+#[tauri::command]
+#[tracing::instrument(level = "debug")]
+pub fn take_restore_result() -> Result<Option<RestoreResult>, AppError> {
+    let Some(outcome) = crate::RESTORE_OUTCOME.lock().ok().and_then(|mut o| o.take()) else {
+        return Ok(None);
+    };
+    let titles = crate::db::get_readonly_connection()?
+        .query_row("SELECT COUNT(*) FROM Media", [], |row| row.get(0))?;
+    Ok(Some(RestoreResult { titles, error: outcome.err() }))
+}
+
 #[tauri::command]
 #[tracing::instrument(level = "debug", skip(state))]
 pub async fn export_database(
@@ -1010,7 +1037,7 @@ pub fn get_media_details_db(
                     && !sanitized_release_date.is_empty()
                     && sanitized_release_date != "0000-00-00"
                 {
-                    let now = chrono::Utc::now().naive_utc().date();
+                    let now = chrono::Local::now().date_naive();
                     if let Ok(parsed) =
                         chrono::NaiveDate::parse_from_str(&sanitized_release_date, "%Y-%m-%d")
                     {
@@ -1091,7 +1118,7 @@ pub fn get_media_details_db(
 
             let total_available: i32 = conn
                 .query_row(
-                    "SELECT COUNT(*) FROM Episodes WHERE media_id=? AND season_num > 0 AND (air_date IS NULL OR air_date = '' OR air_date <= date('now'))",
+                    "SELECT COUNT(*) FROM Episodes WHERE media_id=? AND season_num > 0 AND (air_date IS NULL OR air_date = '' OR air_date <= date('now', 'localtime'))",
                     params![media_id],
                     |r| r.get(0),
                 )
@@ -1137,7 +1164,7 @@ pub fn get_media_details_db(
                     crate::sanitizer::sanitize_date(&raw_air_date);
 
                 let is_unaired = if is_known && !sanitized_air_date.is_empty() {
-                    let now = chrono::Utc::now().naive_utc().date();
+                    let now = chrono::Local::now().date_naive();
                     if let Ok(parsed) =
                         chrono::NaiveDate::parse_from_str(&sanitized_air_date, "%Y-%m-%d")
                     {
@@ -1150,7 +1177,7 @@ pub fn get_media_details_db(
                 };
 
                 let potential_spoiler = if is_known && !sanitized_air_date.is_empty() {
-                    let now = chrono::Utc::now().naive_utc().date();
+                    let now = chrono::Local::now().date_naive();
                     if let Ok(parsed) =
                         chrono::NaiveDate::parse_from_str(&sanitized_air_date, "%Y-%m-%d")
                     {
@@ -1229,7 +1256,7 @@ pub async fn add_to_tracker(
     archive: bool,
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
-) -> Result<(), AppError> {
+) -> Result<Vec<i64>, AppError> {
     if !state.is_api_authorized.load(Ordering::SeqCst) {
         return Err(AppError::Custom(
             "API Key is invalid or unauthorized.".to_string(),
@@ -1252,13 +1279,12 @@ pub async fn add_to_tracker(
         {
             Ok(res) => res,
             Err(e) => {
-                if let AppError::NetworkBlocked = e {
+                if let AppError::ApiKeyRejected = e {
                     state.is_api_authorized.store(false, Ordering::SeqCst);
                     state.db_queue.clear();
                     let _ = app.emit("api-auth-failed", ());
-                    return Err(AppError::Custom("API Key was revoked.".to_string()));
                 }
-                return Err(e);
+                return Err(crate::tmdb::readable(e));
             }
         };
 
@@ -1413,7 +1439,7 @@ pub async fn add_to_tracker(
                                 }
                                 new_id
                             };
-                            let _ = tx.commit();
+                            tx.commit()?;
                             Ok::<i32, AppError>(media_id)
                         } else {
                             Err(AppError::Custom("DB transaction error".to_string()))
@@ -1436,359 +1462,25 @@ pub async fn add_to_tracker(
         let ep_status = if archive { "Completed" } else { "Unwatched" };
         let ep_watch_count = if archive { 1 } else { 0 };
 
+        // Seasons the user has to be told about.
+        let mut missing_seasons: Vec<i64> = Vec::new();
         if media_type_clone == "TV" {
-            // Iterative season fetching and inserting
             if let Some(seasons) = details["seasons"].as_array() {
-                let total_seasons = seasons.len();
-                for (index, season) in seasons.iter().enumerate() {
-                    if let Some(s_num) = season["season_number"].as_i64() {
-                        if s_num >= 0 {
-                            // Rate limit check
-                            if token.is_cancelled() {
-                                tracing::info!(
-                                    "[IPC: CANCEL] 🛑 Fetch loop cancelled for media_id {}",
-                                    media_id
-                                );
-                                break;
-                            }
-
-                            // Rate limit check
-                            // check_rate_limit uses state, let's just use app_clone_for_task.state::<AppState>() here since we are back in async context
-                            crate::commands::check_rate_limit(
-                                &app_clone_for_task.state::<AppState>(),
-                            )
-                            .await;
-
-                            // Yield back to executor to prevent blocking the async runtime
-                            tokio::task::yield_now().await;
-
-                            // 100ms deterministic delay
-                            if index > 0 {
-                                tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-                            }
-
-                            let _ = app_clone_for_task.emit(
-                                "sync-progress",
-                                json!({
-                                    "mediaId": media_id,
-                                    "tmdbId": tmdb_id_clone,
-                                    "currentSeason": index + 1,
-                                    "totalSeasons": total_seasons
-                                }),
-                            );
-
-                            match crate::tmdb::get_tv_season_episodes(
-                                &api_key,
-                                &tmdb_id_clone,
-                                s_num as u32,
-                            )
-                            .await
-                            {
-                                Ok(eps) => {
-                                    // Insert the chunk immediately inside spawn_blocking
-                                    let details_clone = details.clone();
-                                    let res = tokio::task::spawn_blocking(move || {
-                                    handle_panic(|| {
-                                        let mut inserted_eps = Vec::new();
-                                        if let Ok(mut conn) = get_db_connection() {
-                                            if let Ok(tx) = conn.transaction() {
-                                                for ep in eps {
-                                                    let mut ep_overview = ep["overview"].as_str().unwrap_or("").to_string();
-                                                    if ep_overview.chars().count() > 10000 {
-                                                        ep_overview = ep_overview.chars().take(10000).collect::<String>();
-                                                        ep_overview.push_str("...");
-                                                    }
-
-                                                    let mut season_overview = ep["season_overview"].as_str().unwrap_or("").to_string();
-                                                    if season_overview.chars().count() > 10000 {
-                                                        season_overview = season_overview.chars().take(10000).collect::<String>();
-                                                        season_overview.push_str("...");
-                                                    }
-
-                                                    let season_num = ep["season_num"].as_i64().unwrap_or(1) as u32;
-                                                    let ep_num = ep["ep_num"].as_i64().unwrap_or(1) as u32;
-
-                                                    let mut should_update_air_date = true;
-                                                    if let Ok(mut stmt) = tx.prepare("SELECT is_air_date_manual FROM Episodes WHERE media_id=? AND season_num=? AND ep_num=?") {
-                                                        if let Ok(mut rows) = stmt.query(params![media_id, season_num, ep_num]) {
-                                                            if let Ok(Some(row)) = rows.next() {
-                                                                let is_manual: bool = row.get(0).unwrap_or(false);
-                                                                if is_manual {
-                                                                    should_update_air_date = false;
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-
-                                                    let new_air_date = ep["air_date"].as_str().unwrap_or("");
-                                                    let valid_air_date = if new_air_date.to_uppercase() == "TBD" || (new_air_date.len() > 0 && NaiveDate::parse_from_str(new_air_date, "%Y-%m-%d").is_err() && new_air_date.len() != 4) {
-                                                        should_update_air_date = false;
-                                                        ""
-                                                    } else {
-                                                        new_air_date
-                                                    };
-
-                                                    let raw_still_path = if ep["still_path"].as_str().unwrap_or("").is_empty() { None } else { Some(ep["still_path"].as_str().unwrap_or("")) };
-
-                                                    if should_update_air_date {
-                                                        let _ = tx.execute(
-                                                            "INSERT INTO Episodes (media_id, season_num, ep_num, \"title\", runtime, still_path, overview, season_overview, status, watch_count, air_date, is_exact_date)
-                                                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                                             ON CONFLICT(media_id, season_num, ep_num) DO UPDATE SET
-                                                                \"title\"=excluded.\"title\", runtime=excluded.runtime, still_path=excluded.still_path,
-                                                                overview=excluded.overview, season_overview=excluded.season_overview, air_date=excluded.air_date, is_exact_date=excluded.is_exact_date",
-                                                            params![
-                                                                media_id,
-                                                                season_num,
-                                                                ep_num,
-                                                                ep["title"].as_str().unwrap_or("Unknown Title"),
-                                                                ep.get("runtime").and_then(|r| r.as_i64()).unwrap_or(details_clone.get("global_runtime").and_then(|gr| gr.as_i64()).unwrap_or(0)) as i32,
-                                                                raw_still_path,
-                                                                ep_overview,
-                                                                season_overview,
-                                                                ep_status,
-                                                                ep_watch_count,
-                                                                valid_air_date,
-                                                                ep["is_exact_date"].as_bool().unwrap_or(true)
-                                                            ]
-                                                        );
-                                                    } else {
-                                                        let _ = tx.execute(
-                                                            "INSERT INTO Episodes (media_id, season_num, ep_num, \"title\", runtime, still_path, overview, season_overview, status, watch_count)
-                                                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                                             ON CONFLICT(media_id, season_num, ep_num) DO UPDATE SET
-                                                                \"title\"=excluded.\"title\", runtime=excluded.runtime, still_path=excluded.still_path,
-                                                                overview=excluded.overview, season_overview=excluded.season_overview",
-                                                            params![
-                                                                media_id,
-                                                                season_num,
-                                                                ep_num,
-                                                                ep["title"].as_str().unwrap_or("Unknown Title"),
-                                                                ep.get("runtime").and_then(|r| r.as_i64()).unwrap_or(details_clone.get("global_runtime").and_then(|gr| gr.as_i64()).unwrap_or(0)) as i32,
-                                                                raw_still_path,
-                                                                ep_overview,
-                                                                season_overview,
-                                                                ep_status,
-                                                                ep_watch_count
-                                                            ]
-                                                        );
-                                                    }
-
-                                                    if let Some(path) = raw_still_path {
-                                                        if let Ok(mut stmt) = tx.prepare("SELECT id FROM Episodes WHERE media_id=? AND season_num=? AND ep_num=?") {
-                                                            if let Ok(mut rows) = stmt.query(params![media_id, season_num, ep_num]) {
-                                                                if let Ok(Some(row)) = rows.next() {
-                                                                    let ep_id: i32 = row.get(0).unwrap_or(0);
-                                                                    inserted_eps.push((ep_id, path.to_string()));
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                                let _ = tx.commit();
-                                            }
-                                        }
-                                        Ok::<Vec<(i32, String)>, AppError>(inserted_eps)
-                                    })
-                                }).await.unwrap_or(Err(AppError::Custom("Task panicked".to_string())));
-
-                                    if let Ok(inserted_eps) = res {
-                                        if !inserted_eps.is_empty() {
-                                            // "Lazy Discovery" architecture: Priority active-season vs background idle downloading
-                                            let is_active_season = index == 0;
-                                            let token_clone = token.clone();
-
-                                            let download_future = async move {
-                                                let mut tasks = Vec::new();
-
-                                                for (ep_id, path) in inserted_eps {
-                                                    if token_clone.is_cancelled() {
-                                                        break;
-                                                    }
-
-                                                    let permit =
-                                                        crate::tmdb::GLOBAL_IMAGE_SEMAPHORE
-                                                            .acquire()
-                                                            .await
-                                                            .unwrap();
-                                                    let path_clone = path.clone();
-                                                    let ep_id_clone = ep_id;
-
-                                                    tasks.push(tokio::spawn(async move {
-                                                        crate::tmdb::download_episode_still(
-                                                            &path_clone,
-                                                            ep_id_clone,
-                                                            high_performance_mode,
-                                                        )
-                                                        .await;
-                                                        drop(permit);
-                                                    }));
-                                                }
-
-                                                for t in tasks {
-                                                    let _ = t.await;
-                                                }
-                                            };
-
-                                            if is_active_season {
-                                                // Await inline for the active season
-                                                download_future.await;
-                                            } else {
-                                                // Spawn background task for idle seasons
-                                                tokio::spawn(download_future);
-                                            }
-                                        }
-                                    }
-                                }
-                                Err(AppError::Custom(err)) if err == "NOT_FOUND" => {
-                                    tracing::warn!("[API] ⚠️ Season {} missing (404) for show ID {}. Skipping.", s_num, tmdb_id_clone);
-                                    let _ = app_clone_for_task.emit(
-                                        "warning-toast",
-                                        format!("Season {} missing from TMDB, skipped.", s_num),
-                                    );
-                                    continue;
-                                }
-                                Err(AppError::Custom(err)) if err.starts_with("RATE_LIMIT:") => {
-                                    let parts: Vec<&str> = err.split(':').collect();
-                                    let retry_after =
-                                        parts.get(1).unwrap_or(&"1").parse::<u64>().unwrap_or(1);
-                                    let async_state = app_clone_for_task.state::<AppState>();
-                                    async_state.is_rate_limited.store(true, Ordering::SeqCst);
-                                    async_state.rate_limit_reset.store(
-                                        chrono::Utc::now().timestamp() + retry_after as i64,
-                                        Ordering::SeqCst,
-                                    );
-
-                                    tracing::warn!(
-                                        "[API] ⚠️ Rate limited. Pausing queue for {} seconds.",
-                                        retry_after
-                                    );
-                                    tokio::time::sleep(tokio::time::Duration::from_secs(
-                                        retry_after,
-                                    ))
-                                    .await;
-
-                                    // re-acquire state because previous async_state reference might have been moved/borrowed elsewhere (though state is managed, so it's fine, but let's be safe)
-                                    app_clone_for_task
-                                        .state::<AppState>()
-                                        .is_rate_limited
-                                        .store(false, Ordering::SeqCst);
-
-                                    // Retry once directly inline after sleeping
-                                    if let Ok(eps) = crate::tmdb::get_tv_season_episodes(
-                                        &api_key,
-                                        &tmdb_id_clone,
-                                        s_num as u32,
-                                    )
-                                    .await
-                                    {
-                                        let res = tokio::task::spawn_blocking({
-                                            let media_id = media_id;
-                                            let ep_status = ep_status;
-                                            let ep_watch_count = ep_watch_count;
-                                            let details = details.clone();
-                                            move || {
-                                                handle_panic(|| {
-                                                    let mut inserted_eps = Vec::new();
-                                                    if let Ok(mut conn) = get_db_connection() {
-                                                        if let Ok(tx) = conn.transaction() {
-                                                            for ep in eps {
-                                                                let ep_num = ep["ep_num"].as_i64().unwrap_or(1) as u32;
-                                                                let raw_still_path = if ep["still_path"].as_str().unwrap_or("").is_empty() { None } else { Some(ep["still_path"].as_str().unwrap_or("")) };
-                                                                let _ = tx.execute(
-                                                                    "INSERT INTO Episodes (media_id, season_num, ep_num, \"title\", runtime, still_path, overview, season_overview, status, watch_count, air_date, is_exact_date)
-                                                                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                                                     ON CONFLICT(media_id, season_num, ep_num) DO UPDATE SET
-                                                                        \"title\"=excluded.\"title\", runtime=excluded.runtime, still_path=excluded.still_path,
-                                                                        overview=excluded.overview, season_overview=excluded.season_overview, air_date=excluded.air_date, is_exact_date=excluded.is_exact_date",
-                                                                    params![
-                                                                        media_id,
-                                                                        s_num,
-                                                                        ep_num,
-                                                                        ep["title"].as_str().unwrap_or("Unknown Title"),
-                                                                        ep.get("runtime").and_then(|r| r.as_i64()).unwrap_or(details.get("global_runtime").and_then(|gr| gr.as_i64()).unwrap_or(0)) as i32,
-                                                                        raw_still_path,
-                                                                        ep["overview"].as_str().unwrap_or(""),
-                                                                        ep["season_overview"].as_str().unwrap_or(""),
-                                                                        ep_status,
-                                                                        ep_watch_count,
-                                                                        ep["air_date"].as_str().unwrap_or(""),
-                                                                        ep["is_exact_date"].as_bool().unwrap_or(true)
-                                                                    ]
-                                                                );
-
-                                                                if let Some(path) = raw_still_path {
-                                                                    if let Ok(mut stmt) = tx.prepare("SELECT id FROM Episodes WHERE media_id=? AND season_num=? AND ep_num=?") {
-                                                                        if let Ok(mut rows) = stmt.query(params![media_id, s_num, ep_num]) {
-                                                                            if let Ok(Some(row)) = rows.next() {
-                                                                                let ep_id: i32 = row.get(0).unwrap_or(0);
-                                                                                inserted_eps.push((ep_id, path.to_string()));
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                            let _ = tx.commit();
-                                                        }
-                                                    }
-                                                    Ok::<Vec<(i32, String)>, AppError>(inserted_eps)
-                                                })
-                                            }
-                                        }).await.unwrap_or(Err(AppError::Custom("Task panicked".to_string())));
-
-                                        if let Ok(inserted_eps) = res {
-                                            let mut tasks = Vec::new();
-
-                                            for (ep_id, path) in inserted_eps {
-                                                if token.is_cancelled() {
-                                                    break;
-                                                }
-
-                                                let permit = crate::tmdb::GLOBAL_IMAGE_SEMAPHORE
-                                                    .acquire()
-                                                    .await
-                                                    .unwrap();
-                                                let path_clone = path.clone();
-                                                let ep_id_clone = ep_id;
-
-                                                tasks.push(tokio::spawn(async move {
-                                                    crate::tmdb::download_episode_still(
-                                                        &path_clone,
-                                                        ep_id_clone,
-                                                        high_performance_mode,
-                                                    )
-                                                    .await;
-                                                    drop(permit);
-                                                }));
-                                            }
-
-                                            for t in tasks {
-                                                let _ = t.await;
-                                            }
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    tracing::error!(
-                                        "[API] 🚨 Error fetching season {}: {}",
-                                        s_num,
-                                        e
-                                    );
-                                    continue;
-                                }
-                            }
-                        }
-                    }
+                missing_seasons = crate::season_import::SeasonImport {
+                    app: &app_clone_for_task,
+                    api_key: &api_key,
+                    media_id,
+                    tmdb_id: &tmdb_id_clone,
+                    defaults: crate::season_import::EpisodeDefaults {
+                        status: ep_status,
+                        watch_count: ep_watch_count,
+                        runtime: details["global_runtime"].as_i64().unwrap_or(0) as i32,
+                    },
+                    high_performance_mode,
+                    token: &token,
                 }
-                let _ = app_clone_for_task.emit(
-                    "sync-progress",
-                    json!({
-                        "mediaId": media_id,
-                            "tmdbId": tmdb_id_clone,
-                            "currentSeason": total_seasons + 1,
-                        "totalSeasons": total_seasons
-                    }),
-                );
+                .run(seasons)
+                .await;
             }
         } else {
             if !token.is_cancelled() {
@@ -1861,7 +1553,7 @@ pub async fn add_to_tracker(
                                     ]
                                 );
                             }
-                            let _ = tx.commit();
+                            tx.commit()?;
                         }
                     }
                     Ok::<(), AppError>(())
@@ -1905,7 +1597,7 @@ pub async fn add_to_tracker(
             tokens.remove(&media_id.to_string());
         }
 
-        Ok::<(), AppError>(())
+        Ok::<Vec<i64>, AppError>(missing_seasons)
     });
 
     match tokio::time::timeout(IMPORT_TIMEOUT, task).await {
@@ -2217,6 +1909,7 @@ pub async fn get_dashboard_data(
 
     let high_performance_mode = state.settings.read().unwrap().high_performance_mode;
 
+    let gap_secs = history_session_gap(&state);
     let result = tokio::task::spawn_blocking(move || {
         handle_panic(std::panic::AssertUnwindSafe(|| {
             let conn = crate::db::get_readonly_connection()?;
@@ -2371,7 +2064,7 @@ pub async fn get_dashboard_data(
             SELECT m.id as media_id
             FROM Media m
             WHERE (SELECT COUNT(*) FROM Episodes WHERE media_id = m.id AND status = 'Completed' AND season_num > 0) > 0
-              AND (SELECT COUNT(*) FROM Episodes WHERE media_id = m.id AND status = 'Completed' AND season_num > 0) < (SELECT COUNT(*) FROM Episodes WHERE media_id = m.id AND season_num > 0 AND (air_date IS NULL OR air_date = '' OR air_date <= date('now')))
+              AND (SELECT COUNT(*) FROM Episodes WHERE media_id = m.id AND status = 'Completed' AND season_num > 0) < (SELECT COUNT(*) FROM Episodes WHERE media_id = m.id AND season_num > 0 AND (air_date IS NULL OR air_date = '' OR air_date <= date('now', 'localtime')))
         ",
         )?;
 
@@ -2411,7 +2104,7 @@ pub async fn get_dashboard_data(
                         let (sanitized_air_date, is_exact, is_known) = crate::sanitizer::sanitize_date(&raw_air_date);
 
                         let potential_spoiler = if is_known && !sanitized_air_date.is_empty() {
-                            let now = chrono::Utc::now().naive_utc().date();
+                            let now = chrono::Local::now().date_naive();
                             if let Ok(parsed) = chrono::NaiveDate::parse_from_str(&sanitized_air_date, "%Y-%m-%d") {
                                 // within last 48 hours or future
                                 let duration = now.signed_duration_since(parsed);
@@ -2477,7 +2170,7 @@ pub async fn get_dashboard_data(
                    (SELECT MAX(timestamp) FROM History h JOIN Episodes e ON h.episode_id = e.id WHERE e.media_id = m.id) as last_watched,
                    (SELECT MIN(air_date) FROM Episodes WHERE media_id = m.id AND air_date IS NOT NULL AND air_date != '') as min_year,
                    (SELECT MAX(air_date) FROM Episodes WHERE media_id = m.id AND air_date IS NOT NULL AND air_date != '') as max_year,
-                   (SELECT COUNT(*) FROM Episodes WHERE media_id = m.id AND season_num > 0 AND (air_date IS NULL OR air_date = '' OR air_date <= date('now'))) as total_available
+                   (SELECT COUNT(*) FROM Episodes WHERE media_id = m.id AND season_num > 0 AND (air_date IS NULL OR air_date = '' OR air_date <= date('now', 'localtime'))) as total_available
             FROM Media m
             ORDER BY m.id DESC LIMIT 15
         ",
@@ -2494,7 +2187,7 @@ pub async fn get_dashboard_data(
             };
 
             let is_unaired = if is_known && !sanitized_date.is_empty() && sanitized_date != "0000-00-00" {
-                let now = chrono::Utc::now().naive_utc().date();
+                let now = chrono::Local::now().date_naive();
                 if let Ok(parsed) = chrono::NaiveDate::parse_from_str(&sanitized_date, "%Y-%m-%d") {
                     parsed > now
                 } else {
@@ -2572,11 +2265,11 @@ pub async fn get_dashboard_data(
                 .unwrap_or(0);
 
             // Same numbers as the top of the History tab.
-            let (actual_minutes, runtime_minutes) = history_totals(&conn).unwrap_or((0, 0));
+            let (actual_minutes, runtime_minutes) = history_totals(&conn, gap_secs).unwrap_or((0, 0));
 
             let shows_completed: i32 = conn
                 .query_row(
-                    "SELECT COUNT(*) as c FROM Media WHERE status = 'Completed' OR (SELECT COUNT(*) FROM Episodes WHERE media_id = Media.id AND status = 'Completed' AND season_num > 0) = (SELECT COUNT(*) FROM Episodes WHERE media_id = Media.id AND season_num > 0 AND (air_date IS NULL OR air_date = '' OR air_date <= date('now')))",
+                    "SELECT COUNT(*) as c FROM Media WHERE status = 'Completed' OR (SELECT COUNT(*) FROM Episodes WHERE media_id = Media.id AND status = 'Completed' AND season_num > 0) = (SELECT COUNT(*) FROM Episodes WHERE media_id = Media.id AND season_num > 0 AND (air_date IS NULL OR air_date = '' OR air_date <= date('now', 'localtime')))",
                     [],
                     |r| r.get(0),
                 )
@@ -2673,7 +2366,7 @@ pub async fn get_library_data(
                        (SELECT MAX(timestamp) FROM History h JOIN Episodes e ON h.episode_id = e.id WHERE e.media_id = m.id) as last_watched,
                        (SELECT MIN(air_date) FROM Episodes WHERE media_id = m.id AND air_date IS NOT NULL AND air_date != '') as min_year,
                        (SELECT MAX(air_date) FROM Episodes WHERE media_id = m.id AND air_date IS NOT NULL AND air_date != '') as max_year,
-                       (SELECT COUNT(*) FROM Episodes WHERE media_id = m.id AND season_num > 0 AND (air_date IS NULL OR air_date = '' OR air_date <= date('now'))) as total_available,
+                       (SELECT COUNT(*) FROM Episodes WHERE media_id = m.id AND season_num > 0 AND (air_date IS NULL OR air_date = '' OR air_date <= date('now', 'localtime'))) as total_available,
                        (SELECT MAX(lf.linked_at) FROM Local_Files lf JOIN Episodes e ON lf.episode_id = e.id WHERE e.media_id = m.id) as last_linked_at,
                        (SELECT MAX(lf.id) FROM Local_Files lf JOIN Episodes e ON lf.episode_id = e.id WHERE e.media_id = m.id) as last_link_id
                 FROM Media m
@@ -2688,7 +2381,7 @@ pub async fn get_library_data(
             }
 
             if hide_completed {
-                where_clauses.push("(SELECT COUNT(*) FROM Episodes WHERE media_id = m.id AND status = 'Completed' AND season_num > 0) < (SELECT COUNT(*) FROM Episodes WHERE media_id = m.id AND season_num > 0 AND (air_date IS NULL OR air_date = '' OR air_date <= date('now'))) ".to_string());
+                where_clauses.push("(SELECT COUNT(*) FROM Episodes WHERE media_id = m.id AND status = 'Completed' AND season_num > 0) < (SELECT COUNT(*) FROM Episodes WHERE media_id = m.id AND season_num > 0 AND (air_date IS NULL OR air_date = '' OR air_date <= date('now', 'localtime'))) ".to_string());
             }
 
             if !where_clauses.is_empty() {
@@ -2743,7 +2436,7 @@ pub async fn get_library_data(
                 };
 
                 let is_unaired = if is_known && !sanitized_date.is_empty() && sanitized_date != "0000-00-00" {
-                    let now = chrono::Utc::now().naive_utc().date();
+                    let now = chrono::Local::now().date_naive();
                     if let Ok(parsed) = chrono::NaiveDate::parse_from_str(&sanitized_date, "%Y-%m-%d") {
                         parsed > now
                     } else {
@@ -3004,9 +2697,13 @@ pub(crate) fn load_new_episodes(conn: &rusqlite::Connection) -> HashMap<i32, New
 // Rows are grouped into viewing sessions server-side; a page is always closed
 // on a session boundary so a single session never gets split across pages.
 
-/// Two plays of the same title belong to the same session if they are less
-/// than this many seconds apart (or share a VLC session id).
-const HISTORY_SESSION_GAP_SECS: i64 = 6 * 60 * 60;
+/// Two plays of the same title belong to the same session if they are less than
+/// this far apart, from the Binge Grouping setting.
+pub fn history_session_gap(state: &AppState) -> i64 {
+    let hours = state.settings.read().map(|s| s.binge_grouping_hours).unwrap_or(6);
+    hours.clamp(1, 48) as i64 * 60 * 60
+}
+
 const HISTORY_DEFAULT_PAGE_SIZE: u32 = 40;
 const HISTORY_MAX_PAGE_SIZE: u32 = 200;
 /// Extra rows a page may read past its size to finish the session in progress.
@@ -3040,7 +2737,9 @@ END";
 /// Most rows a jump to an older day loads at once.
 const HISTORY_MAX_JUMP_ROWS: u32 = 50_000;
 const HISTORY_MAX_SEARCH_WORDS: usize = 8;
-const HISTORY_COMPLETION_THRESHOLD: f64 = 0.9;
+/// Plays from before they were measured (schema v21) count as completed from
+/// here. Since then a completed play is always stored as 1.
+const HISTORY_OLD_COMPLETION_THRESHOLD: f64 = 0.9;
 const HISTORY_MAX_DELETE_BATCH: usize = 5000;
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -3123,7 +2822,9 @@ impl HistoryRow {
             "archived"
         } else if self.is_manual {
             "marked"
-        } else if self.completion_ratio >= HISTORY_COMPLETION_THRESHOLD {
+        } else if self.completion_ratio >= 1.0
+            || (self.seen_seconds.is_none() && self.completion_ratio >= HISTORY_OLD_COMPLETION_THRESHOLD)
+        {
             "completed"
         } else {
             "partial"
@@ -3152,17 +2853,16 @@ impl HistoryRow {
 }
 
 /// Should `next` (older) join the session that currently ends with `prev` (newer)?
-fn history_should_group(prev: &HistoryRow, next: &HistoryRow) -> bool {
+fn history_should_group(prev: &HistoryRow, next: &HistoryRow, gap_secs: i64) -> bool {
     if prev.media_id != next.media_id || prev.is_legacy != next.is_legacy {
         return false;
     }
-    let same_session = matches!((&prev.session_id, &next.session_id), (Some(a), Some(b)) if a == b);
     if prev.is_legacy {
         // Backdated imports are spread out on purpose; only an explicit shared
         // session id groups them.
-        return same_session;
+        return matches!((&prev.session_id, &next.session_id), (Some(a), Some(b)) if a == b);
     }
-    same_session || (prev.timestamp - next.timestamp).abs() < HISTORY_SESSION_GAP_SECS
+    (prev.timestamp - next.timestamp).abs() < gap_secs
 }
 
 /// Converts a UTC epoch to the OS-local calendar date key and clock time.
@@ -3419,6 +3119,7 @@ impl HistoryQuery {
 fn for_each_history_block(
     conn: &rusqlite::Connection,
     query: &HistoryQuery,
+    gap_secs: i64,
     mut on_block: impl FnMut(&[HistoryRow]),
 ) -> Result<(), rusqlite::Error> {
     let (sql, args) = query.to_sql(None, None);
@@ -3427,7 +3128,7 @@ fn for_each_history_block(
     let mut block: Vec<HistoryRow> = Vec::new();
     while let Some(raw) = rows.next()? {
         let Ok(row) = HistoryRow::from_row(raw) else { continue };
-        if block.last().is_some_and(|prev| !history_should_group(prev, &row)) {
+        if block.last().is_some_and(|prev| !history_should_group(prev, &row, gap_secs)) {
             on_block(&block);
             block.clear();
         }
@@ -3440,10 +3141,10 @@ fn for_each_history_block(
 }
 
 /// Minutes really watched, and minutes of episodes played, over all history.
-fn history_totals(conn: &rusqlite::Connection) -> Result<(i64, i64), rusqlite::Error> {
+fn history_totals(conn: &rusqlite::Connection, gap_secs: i64) -> Result<(i64, i64), rusqlite::Error> {
     let everything = HistoryQuery { media_type: None, media_id: None, words: Vec::new() };
     let (mut actual_seconds, mut runtime_minutes) = (0, 0);
-    for_each_history_block(conn, &everything, |block| {
+    for_each_history_block(conn, &everything, gap_secs, |block| {
         for episode in history_merge_episodes(block) {
             actual_seconds += episode.actual_seconds;
             runtime_minutes += episode.row.watched_minutes();
@@ -3479,6 +3180,7 @@ pub async fn fetch_history_overview(
         .map(|s| s.high_performance_mode)
         .unwrap_or(false);
 
+    let gap_secs = history_session_gap(&state);
     tokio::task::spawn_blocking(move || {
         handle_panic(std::panic::AssertUnwindSafe(|| {
             #[derive(Default)]
@@ -3496,7 +3198,7 @@ pub async fn fetch_history_overview(
             // Newest day first, and within a day the most recently watched title first.
             let mut days: Vec<(String, Vec<(i64, DayTitle)>)> = Vec::new();
 
-            for_each_history_block(&conn, &query, |block| {
+            for_each_history_block(&conn, &query, gap_secs, |block| {
                 let newest = &block[0];
                 let date = history_localize(newest.timestamp, tz).0;
                 if days.last().map_or(true, |(d, _)| *d != date) {
@@ -3596,6 +3298,7 @@ pub async fn fetch_history(
         high_performance_mode,
     };
 
+    let gap_secs = history_session_gap(&state);
     let result = tokio::task::spawn_blocking(move || {
         handle_panic(std::panic::AssertUnwindSafe(|| {
             let conn = crate::db::get_readonly_connection()?;
@@ -3631,7 +3334,7 @@ pub async fn fetch_history(
 
                 let joins_block = block
                     .last()
-                    .map_or(false, |prev| history_should_group(prev, &row));
+                    .map_or(false, |prev| history_should_group(prev, &row, gap_secs));
 
                 let page_full = consumed >= limit && until_ts.map_or(true, |t| row.timestamp < t);
                 if consumed >= fetch_cap || (page_full && !joins_block) {
@@ -3919,7 +3622,7 @@ pub async fn perform_tmdb_search(
                 match res {
                     Ok(results) => Ok(results),
                     Err(e) => {
-                        if let AppError::NetworkBlocked = e {
+                        if let AppError::ApiKeyRejected = e {
                             inner_state.is_api_authorized.store(false, Ordering::SeqCst);
                             inner_state.db_queue.clear();
                             let _ = app_handle.emit("api-auth-failed", ());
@@ -4069,7 +3772,7 @@ pub async fn play_next_episode_cmd(
             .to_string();
         let last_position = info["last_position"].clone();
 
-        crate::vlc::play_episode_cmd(app_handle, episode_id, file_path, last_position, state).await
+        crate::vlc::play_episode_cmd(app_handle, episode_id, file_path, last_position, None, state).await
     } else {
         Err(AppError::Custom(
             "No playable episodes or linked local files found. Please link a video file first.".to_string(),
@@ -4085,7 +3788,7 @@ pub async fn assign_unmatched_to_tracker(
     group_key: String,
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
-) -> Result<(), AppError> {
+) -> Result<Vec<i64>, AppError> {
     if !state.is_api_authorized.load(Ordering::SeqCst) {
         return Err(AppError::Custom(
             "API Key is invalid or unauthorized.".to_string(),
@@ -4111,13 +3814,12 @@ pub async fn assign_unmatched_to_tracker(
         {
             Ok(res) => Ok(res),
             Err(e) => {
-                if let AppError::NetworkBlocked = e {
+                if let AppError::ApiKeyRejected = e {
                     state.is_api_authorized.store(false, Ordering::SeqCst);
                     state.db_queue.clear();
                     let _ = app.emit("api-auth-failed", ());
-                    return Err(AppError::Custom("API Key was revoked.".to_string()));
                 }
-                return Err(e);
+                return Err(crate::tmdb::readable(e));
             }
         };
 
@@ -4295,7 +3997,7 @@ pub async fn assign_unmatched_to_tracker(
                         }
                         new_id
                     };
-                            let _ = tx.commit();
+                            tx.commit()?;
                             Ok::<i32, AppError>(media_id)
                         } else {
                             Err(AppError::Custom("DB transaction error".to_string()))
@@ -4321,344 +4023,26 @@ pub async fn assign_unmatched_to_tracker(
         let ep_status = "Unwatched";
         let ep_watch_count = 0;
 
+        // Seasons the user has to be told about.
+        let mut missing_seasons: Vec<i64> = Vec::new();
         if media_type_clone == "TV" {
-            // Iterative season fetching and inserting
-            if let Ok(details) = details_res {
-                if let Some(seasons) = details["seasons"].as_array() {
-                    let total_seasons = seasons.len();
-                    for (index, season) in seasons.iter().enumerate() {
-                        if let Some(s_num) = season["season_number"].as_i64() {
-                            if s_num >= 0 {
-                                if token.is_cancelled() {
-                                    tracing::info!("[IPC: CANCEL] 🛑 Fetch loop cancelled for unmatched media_id {}", media_id);
-                                    break;
-                                }
-
-                                crate::commands::check_rate_limit(
-                                    &app_clone_for_task.state::<AppState>(),
-                                )
-                                .await;
-
-                                tokio::task::yield_now().await;
-
-                                if index > 0 {
-                                    tokio::time::sleep(tokio::time::Duration::from_millis(100))
-                                        .await;
-                                }
-
-                                let _ = app_clone_for_task.emit(
-                                    "sync-progress",
-                                    json!({
-                                        "mediaId": media_id,
-                                        "tmdbId": tmdb_id_clone,
-                                        "currentSeason": index + 1,
-                                        "totalSeasons": total_seasons
-                                    }),
-                                );
-
-                                match crate::tmdb::get_tv_season_episodes(
-                                    &api_key,
-                                    &tmdb_id_clone,
-                                    s_num as u32,
-                                )
-                                .await
-                                {
-                                    Ok(eps) => {
-                                        let res = tokio::task::spawn_blocking(move || {
-                                        handle_panic(|| {
-                                            let mut inserted_eps = Vec::new();
-                                            if let Ok(mut conn) = get_db_connection() {
-                                                if let Ok(tx) = conn.transaction() {
-                                                    for ep in eps {
-                                                        let mut ep_overview = ep["overview"].as_str().unwrap_or("").to_string();
-                                                        if ep_overview.chars().count() > 10000 {
-                                                            ep_overview = ep_overview.chars().take(10000).collect::<String>();
-                                                            ep_overview.push_str("...");
-                                                        }
-                                                        let mut season_overview = ep["season_overview"].as_str().unwrap_or("").to_string();
-                                                        if season_overview.chars().count() > 10000 {
-                                                            season_overview = season_overview.chars().take(10000).collect::<String>();
-                                                            season_overview.push_str("...");
-                                                        }
-                                                        let season_num = ep["season_num"].as_i64().unwrap_or(1) as u32;
-                                                        let ep_num = ep["ep_num"].as_i64().unwrap_or(1) as u32;
-                                                        let mut should_update_air_date = true;
-                                                        if let Ok(mut stmt) = tx.prepare("SELECT is_air_date_manual FROM Episodes WHERE media_id=? AND season_num=? AND ep_num=?") {
-                                                            if let Ok(mut rows) = stmt.query(params![media_id, season_num, ep_num]) {
-                                                                if let Ok(Some(row)) = rows.next() {
-                                                                    let is_manual: bool = row.get(0).unwrap_or(false);
-                                                                    if is_manual {
-                                                                        should_update_air_date = false;
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                        let new_air_date = ep["air_date"].as_str().unwrap_or("");
-                                                        let valid_air_date = if new_air_date.to_uppercase() == "TBD" || (new_air_date.len() > 0 && NaiveDate::parse_from_str(new_air_date, "%Y-%m-%d").is_err() && new_air_date.len() != 4) {
-                                                            should_update_air_date = false;
-                                                            ""
-                                                        } else {
-                                                            new_air_date
-                                                        };
-                                                        if should_update_air_date {
-                                                            let _ = tx.execute(
-                                                                "INSERT INTO Episodes (media_id, season_num, ep_num, \"title\", runtime, still_path, overview, season_overview, status, watch_count, air_date, is_exact_date)
-                                                                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                                                 ON CONFLICT(media_id, season_num, ep_num) DO UPDATE SET
-                                                                    \"title\"=excluded.\"title\", runtime=excluded.runtime, still_path=excluded.still_path,
-                                                                    overview=excluded.overview, season_overview=excluded.season_overview, air_date=excluded.air_date, is_exact_date=excluded.is_exact_date",
-                                                                params![
-                                                                    media_id,
-                                                                    season_num,
-                                                                    ep_num,
-                                                                    ep["title"].as_str().unwrap_or("Unknown Title"),
-                                                                    ep["runtime"].as_i64().unwrap_or(0) as i32,
-                                                                if ep["still_path"].as_str().unwrap_or("").is_empty() { None } else { Some(ep["still_path"].as_str().unwrap_or("")) },
-                                                                    ep_overview,
-                                                                    season_overview,
-                                                                    ep_status,
-                                                                    ep_watch_count,
-                                                                    valid_air_date,
-                                                                    ep["is_exact_date"].as_bool().unwrap_or(true)
-                                                                ]
-                                                            );
-                                                        } else {
-                                                            let _ = tx.execute(
-                                                                "INSERT INTO Episodes (media_id, season_num, ep_num, \"title\", runtime, still_path, overview, season_overview, status, watch_count)
-                                                                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                                                 ON CONFLICT(media_id, season_num, ep_num) DO UPDATE SET
-                                                                    \"title\"=excluded.\"title\", runtime=excluded.runtime, still_path=excluded.still_path,
-                                                                    overview=excluded.overview, season_overview=excluded.season_overview",
-                                                                params![
-                                                                    media_id,
-                                                                    season_num,
-                                                                    ep_num,
-                                                                    ep["title"].as_str().unwrap_or("Unknown Title"),
-                                                                    ep["runtime"].as_i64().unwrap_or(0) as i32,
-                                                                if ep["still_path"].as_str().unwrap_or("").is_empty() { None } else { Some(ep["still_path"].as_str().unwrap_or("")) },
-                                                                    ep_overview,
-                                                                    season_overview,
-                                                                    ep_status,
-                                                                    ep_watch_count
-                                                                ]
-                                                            );
-                                                        }
-
-                                                        if let Some(path) = if ep["still_path"].as_str().unwrap_or("").is_empty() { None } else { Some(ep["still_path"].as_str().unwrap_or("")) } {
-                                                            if let Ok(mut stmt) = tx.prepare("SELECT id FROM Episodes WHERE media_id=? AND season_num=? AND ep_num=?") {
-                                                                if let Ok(mut rows) = stmt.query(params![media_id, season_num, ep_num]) {
-                                                                    if let Ok(Some(row)) = rows.next() {
-                                                                        let ep_id: i32 = row.get(0).unwrap_or(0);
-                                                                        inserted_eps.push((ep_id, path.to_string()));
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                    let _ = tx.commit();
-                                                }
-                                            }
-                                            Ok::<Vec<(i32, String)>, AppError>(inserted_eps)
-                                        })
-                                    }).await.unwrap_or(Err(AppError::Custom("Task panicked".to_string())));
-
-                                        if let Ok(inserted_eps) = res {
-                                            if !inserted_eps.is_empty() {
-                                                // "Lazy Discovery" architecture: Priority active-season vs background idle downloading
-                                                let is_active_season = index == 0;
-                                                let token_clone = token.clone();
-
-                                                let download_future = async move {
-                                                    for chunk in inserted_eps.chunks(20) {
-                                                        if token_clone.is_cancelled() {
-                                                            break;
-                                                        }
-
-                                                        let mut tasks = Vec::new();
-                                                        for (ep_id, path) in chunk {
-                                                            let path_clone = path.clone();
-                                                            let ep_id_clone = *ep_id;
-                                                            tasks.push(tokio::spawn(async move {
-                                                            crate::tmdb::download_episode_still(&path_clone, ep_id_clone, high_performance_mode).await;
-                                                        }));
-                                                        }
-
-                                                        for t in tasks {
-                                                            let _ = t.await;
-                                                        }
-
-                                                        if token_clone.is_cancelled() {
-                                                            break;
-                                                        }
-                                                    }
-                                                };
-
-                                                if is_active_season {
-                                                    // Await inline for the active season
-                                                    download_future.await;
-                                                } else {
-                                                    // Spawn background task for idle seasons
-                                                    tokio::spawn(download_future);
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Err(AppError::Custom(err)) if err == "NOT_FOUND" => {
-                                        tracing::warn!("[API] ⚠️ Season {} missing (404) for show ID {}. Skipping.", s_num, tmdb_id_clone);
-                                        let _ = app_clone_for_task.emit(
-                                            "warning-toast",
-                                            format!("Season {} missing from TMDB, skipped.", s_num),
-                                        );
-                                        continue;
-                                    }
-                                    Err(AppError::Custom(err))
-                                        if err.starts_with("RATE_LIMIT:") =>
-                                    {
-                                        let parts: Vec<&str> = err.split(':').collect();
-                                        let retry_after = parts
-                                            .get(1)
-                                            .unwrap_or(&"1")
-                                            .parse::<u64>()
-                                            .unwrap_or(1);
-                                        let async_state = app_clone_for_task.state::<AppState>();
-                                        async_state.is_rate_limited.store(true, Ordering::SeqCst);
-                                        async_state.rate_limit_reset.store(
-                                            chrono::Utc::now().timestamp() + retry_after as i64,
-                                            Ordering::SeqCst,
-                                        );
-
-                                        tracing::warn!(
-                                            "[API] ⚠️ Rate limited. Pausing queue for {} seconds.",
-                                            retry_after
-                                        );
-                                        tokio::time::sleep(tokio::time::Duration::from_secs(
-                                            retry_after,
-                                        ))
-                                        .await;
-                                        app_clone_for_task
-                                            .state::<AppState>()
-                                            .is_rate_limited
-                                            .store(false, Ordering::SeqCst);
-
-                                        // Retry once directly inline after sleeping
-                                        if let Ok(eps) = crate::tmdb::get_tv_season_episodes(
-                                            &api_key,
-                                            &tmdb_id_clone,
-                                            s_num as u32,
-                                        )
-                                        .await
-                                        {
-                                            let res = tokio::task::spawn_blocking({
-                                                let media_id = media_id;
-                                                let ep_status = ep_status;
-                                                let ep_watch_count = ep_watch_count;
-                                                move || {
-                                                    handle_panic(|| {
-                                                        let mut inserted_eps = Vec::new();
-                                                        if let Ok(mut conn) = get_db_connection() {
-                                                            if let Ok(tx) = conn.transaction() {
-                                                                for ep in eps {
-                                                                    // Simplified retry logic
-                                                                    let ep_num = ep["ep_num"].as_i64().unwrap_or(1) as u32;
-                                                                    let raw_still_path = if ep["still_path"].as_str().unwrap_or("").is_empty() { None } else { Some(ep["still_path"].as_str().unwrap_or("")) };
-                                                                    let _ = tx.execute(
-                                                                        "INSERT INTO Episodes (media_id, season_num, ep_num, \"title\", runtime, still_path, overview, season_overview, status, watch_count, air_date, is_exact_date)
-                                                                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                                                         ON CONFLICT(media_id, season_num, ep_num) DO UPDATE SET
-                                                                            \"title\"=excluded.\"title\", runtime=excluded.runtime, still_path=excluded.still_path,
-                                                                            overview=excluded.overview, season_overview=excluded.season_overview, air_date=excluded.air_date, is_exact_date=excluded.is_exact_date",
-                                                                        params![
-                                                                            media_id,
-                                                                            s_num,
-                                                                            ep_num,
-                                                                            ep["title"].as_str().unwrap_or("Unknown Title"),
-                                                                            ep["runtime"].as_i64().unwrap_or(0) as i32,
-                                                                            raw_still_path,
-                                                                            ep["overview"].as_str().unwrap_or(""),
-                                                                            ep["season_overview"].as_str().unwrap_or(""),
-                                                                            ep_status,
-                                                                            ep_watch_count,
-                                                                            ep["air_date"].as_str().unwrap_or(""),
-                                                                            ep["is_exact_date"].as_bool().unwrap_or(true)
-                                                                        ]
-                                                                    );
-                                                                    if let Some(path) = raw_still_path {
-                                                                        if let Ok(mut stmt) = tx.prepare("SELECT id FROM Episodes WHERE media_id=? AND season_num=? AND ep_num=?") {
-                                                                            if let Ok(mut rows) = stmt.query(params![media_id, s_num, ep_num]) {
-                                                                                if let Ok(Some(row)) = rows.next() {
-                                                                                    let ep_id: i32 = row.get(0).unwrap_or(0);
-                                                                                    inserted_eps.push((ep_id, path.to_string()));
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                                let _ = tx.commit();
-                                                            }
-                                                        }
-                                                        Ok::<Vec<(i32, String)>, AppError>(inserted_eps)
-                                                    })
-                                                }
-                                            }).await.unwrap_or(Err(AppError::Custom("Task panicked".to_string())));
-
-                                            if let Ok(inserted_eps) = res {
-                                                if !inserted_eps.is_empty() {
-                                                    let _is_active_season = true; // In retry block, just process it since it's a fallback
-                                                    let token_clone = token.clone();
-
-                                                    let download_future = async move {
-                                                        let mut tasks = Vec::new();
-
-                                                        for (ep_id, path) in inserted_eps {
-                                                            if token_clone.is_cancelled() {
-                                                                break;
-                                                            }
-
-                                                            let permit =
-                                                                crate::tmdb::GLOBAL_IMAGE_SEMAPHORE
-                                                                    .acquire()
-                                                                    .await
-                                                                    .unwrap();
-                                                            let path_clone = path.clone();
-                                                            let ep_id_clone = ep_id;
-
-                                                            tasks.push(tokio::spawn(async move {
-                                                                crate::tmdb::download_episode_still(&path_clone, ep_id_clone, high_performance_mode).await;
-                                                                drop(permit);
-                                                            }));
-                                                        }
-
-                                                        for t in tasks {
-                                                            let _ = t.await;
-                                                        }
-                                                    };
-                                                    tokio::spawn(download_future);
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Err(e) => {
-                                        tracing::error!(
-                                            "[API] 🚨 Error fetching season {}: {}",
-                                            s_num,
-                                            e
-                                        );
-                                        continue;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    let _ = app_clone_for_task.emit(
-                        "sync-progress",
-                        json!({
-                            "mediaId": media_id,
-                            "tmdbId": tmdb_id_clone,
-                            "currentSeason": total_seasons + 1,
-                            "totalSeasons": total_seasons
-                        }),
-                    );
+            if let Some(seasons) = details_res.as_ref().ok().and_then(|d| d["seasons"].as_array()) {
+                let runtime = details_res.as_ref().ok().and_then(|d| d["global_runtime"].as_i64()).unwrap_or(0) as i32;
+                missing_seasons = crate::season_import::SeasonImport {
+                    app: &app_clone_for_task,
+                    api_key: &api_key,
+                    media_id,
+                    tmdb_id: &tmdb_id_clone,
+                    defaults: crate::season_import::EpisodeDefaults {
+                        status: ep_status,
+                        watch_count: ep_watch_count,
+                        runtime,
+                    },
+                    high_performance_mode,
+                    token: &token,
                 }
+                .run(seasons)
+                .await;
             }
         } else {
             if !token.is_cancelled() {
@@ -4731,7 +4115,7 @@ pub async fn assign_unmatched_to_tracker(
                                     ]
                                 );
                             }
-                            let _ = tx.commit();
+                            tx.commit()?;
                         }
                     }
                     Ok::<(), AppError>(())
@@ -4808,7 +4192,7 @@ pub async fn assign_unmatched_to_tracker(
                             }
                         }
 
-                        let _ = tx.commit();
+                        tx.commit()?;
                     }
                 }
                 Ok::<(), AppError>(())
@@ -4820,7 +4204,7 @@ pub async fn assign_unmatched_to_tracker(
             tokens.remove(&media_id.to_string());
         }
 
-        Ok::<(), AppError>(())
+        Ok::<Vec<i64>, AppError>(missing_seasons)
     });
 
     let result = match tokio::time::timeout(IMPORT_TIMEOUT, task).await {
@@ -4920,10 +4304,11 @@ pub fn toggle_episode_status(
                 "UPDATE Episodes SET status = 'Unwatched', last_position = 0 WHERE id = ?",
                 params![episode_id],
             )?;
-            // Remove recent history
-            // Just delete the most recent completion for this episode
+            // Take back the entry that marking it made. Plays in VLC really
+            // happened, so those stay.
             conn.execute(
-                "DELETE FROM History WHERE id = (SELECT id FROM History WHERE episode_id = ? ORDER BY timestamp DESC LIMIT 1)",
+                "DELETE FROM History WHERE id = (SELECT id FROM History WHERE episode_id = ? AND COALESCE(start_time, '') = ''
+                                                   AND COALESCE(is_legacy, 0) = 0 ORDER BY timestamp DESC, id DESC LIMIT 1)",
                 params![episode_id]
             )?;
         } else {

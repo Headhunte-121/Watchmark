@@ -19,6 +19,22 @@ const KEYRING_SERVICE: &str = "WatchMark";
 const KEYRING_SERVICE: &str = "WatchMark-Test";
 const KEYRING_USER: &str = "TMDB_API_KEY";
 
+/// Language for titles and descriptions, for code without access to the app state.
+static METADATA_LANGUAGE: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+pub fn metadata_language() -> String {
+    match METADATA_LANGUAGE.read() {
+        Ok(language) if !language.is_empty() => language.clone(),
+        _ => "en-US".to_string(),
+    }
+}
+
+pub fn set_metadata_language(language: &str) {
+    if let Ok(mut current) = METADATA_LANGUAGE.write() {
+        *current = language.trim().to_string();
+    }
+}
+
 fn get_keyring_entry() -> Result<Entry, String> {
     Entry::new(KEYRING_SERVICE, KEYRING_USER).map_err(|e| e.to_string())
 }
@@ -121,6 +137,8 @@ pub fn load_settings() -> Result<Settings, String> {
     }
 
     if needs_repair {
+        // Keep the unreadable file, so nothing in it is lost for good.
+        let _ = fs::copy(&settings_file, settings_file.with_extension("json.broken"));
         if let Err(e) = save_settings(&loaded_settings) {
             return Err(format!("Could not repair corrupted settings file: {}", e));
         }
@@ -169,9 +187,15 @@ pub fn save_settings(settings: &Settings) -> Result<(), String> {
         settings_to_save.tmdb_api_key = general_purpose::STANDARD.encode(&settings.tmdb_api_key);
     }
 
-    if let Ok(json) = serde_json::to_string_pretty(&settings_to_save) {
-        fs::write(settings_file, json).map_err(|e| e.to_string())
-    } else {
-        Err("Failed to serialize settings".to_string())
-    }
+    let json = serde_json::to_string_pretty(&settings_to_save).map_err(|e| e.to_string())?;
+    // Write a new file and swap it in, so a crash half-way can't leave a broken
+    // settings.json, which would reset every setting.
+    static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+    let new_file = settings_file.with_extension("json.new");
+    let mut file = fs::File::create(&new_file).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut file, json.as_bytes()).map_err(|e| e.to_string())?;
+    file.sync_all().map_err(|e| e.to_string())?;
+    drop(file);
+    fs::rename(&new_file, &settings_file).map_err(|e| e.to_string())
 }

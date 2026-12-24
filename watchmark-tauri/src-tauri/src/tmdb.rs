@@ -97,10 +97,11 @@ pub async fn search_media(
     let url = format!("{}/search/multi", TMDB_API_BASE);
 
     let page_str = page.to_string();
+    let language = crate::settings::metadata_language();
     let mut query_params = vec![
         ("api_key", api_key),
         ("query", safe_query.as_str()),
-        ("language", "en-US"),
+        ("language", language.as_str()),
         ("page", page_str.as_str()),
         ("include_adult", "false"),
     ];
@@ -110,15 +111,13 @@ pub async fn search_media(
         query_params.push(("first_air_date_year", y));
     }
 
-    let res: Value = NETWORK_MANAGER
+    let response = NETWORK_MANAGER
         .external_client
         .get(&url)
         .query(&query_params)
         .send()
-        .await
-        .map_err(crate::network::NetworkManager::handle_error)?
-        .json()
-        .await?;
+        .await;
+    let res: Value = check_status(response).map_err(readable)?.json().await?;
 
     let results = res["results"].as_array().unwrap_or(&vec![]).clone();
     let mut filtered = Vec::new();
@@ -232,6 +231,54 @@ pub async fn search_media(
     Ok(filtered)
 }
 
+/// Turns anything that isn't a proper answer into an error. TMDB's error pages
+/// are JSON too, so without this they'd be read as a title without a name or a
+/// season without episodes.
+fn check_status(
+    result: Result<reqwest::Response, reqwest_middleware::Error>,
+) -> Result<reqwest::Response, AppError> {
+    use reqwest::StatusCode;
+    let response = result.map_err(crate::network::NetworkManager::handle_error)?;
+    match response.status() {
+        status if status.is_success() => Ok(response),
+        StatusCode::NOT_FOUND => Err(AppError::Custom("NOT_FOUND".to_string())),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(AppError::ApiKeyRejected),
+        StatusCode::TOO_MANY_REQUESTS => {
+            let seconds = response
+                .headers()
+                .get("Retry-After")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(1);
+            Err(AppError::Custom(format!("RATE_LIMIT:{}", seconds)))
+        }
+        status => Err(AppError::Custom(format!(
+            "TMDB is having problems right now (error {}). Try again in a few minutes.",
+            status.as_u16()
+        ))),
+    }
+}
+
+/// Replaces the codes `check_status` uses internally with a message for the user.
+pub fn readable(error: AppError) -> AppError {
+    match error {
+        AppError::Custom(e) if e == "NOT_FOUND" => {
+            AppError::Custom("TMDB doesn't have this title any more.".to_string())
+        }
+        AppError::Custom(e) if e.starts_with("RATE_LIMIT:") => {
+            AppError::Custom("TMDB is busy. Try again in a few seconds.".to_string())
+        }
+        other => other,
+    }
+}
+
+/// Used where TMDB has no text in the user's language.
+const FALLBACK_LANGUAGE: &str = "en-US";
+
+fn is_blank(value: &Value) -> bool {
+    value.as_str().map_or(true, |text| text.trim().is_empty())
+}
+
 pub async fn get_media_details(
     api_key: &str,
     tmdb_id: &str,
@@ -240,39 +287,44 @@ pub async fn get_media_details(
     let endpoint = if media_type == "TV" { "tv" } else { "movie" };
     let url = format!("{}/{}/{}", TMDB_API_BASE, endpoint, tmdb_id);
 
-    // We include append_to_response=images to get original language posters if en-US is missing
+    let language = crate::settings::metadata_language();
+    // With another language TMDB only lists images in that language, so ask for
+    // English ones and those without text too.
+    let image_languages: Vec<(&str, String)> = if language == FALLBACK_LANGUAGE {
+        Vec::new()
+    } else {
+        vec![("include_image_language", format!("{},en,null", language.split('-').next().unwrap_or("en")))]
+    };
+
+    // We include append_to_response=images to get original language posters if there is none in the user's language
     let res = NETWORK_MANAGER
         .external_client
         .get(&url)
         .query(&[
             ("api_key", api_key),
-            ("language", "en-US"),
+            ("language", language.as_str()),
             ("append_to_response", "images"),
         ])
+        .query(&image_languages)
         .send()
         .await;
 
-    let response = match res {
-        Ok(r) => {
-            if r.status() == reqwest::StatusCode::NOT_FOUND {
-                return Err(AppError::Custom("NOT_FOUND".to_string()));
-            } else if r.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
-                let mut retry_after = 1;
-                if let Some(val) = r.headers().get("Retry-After") {
-                    if let Ok(str_val) = val.to_str() {
-                        if let Ok(secs) = str_val.parse::<u64>() {
-                            retry_after = secs;
-                        }
-                    }
-                }
-                return Err(AppError::Custom(format!("RATE_LIMIT:{}", retry_after)));
-            }
-            r
-        }
-        Err(e) => return Err(crate::network::NetworkManager::handle_error(e)),
-    };
+    let mut r: Value = check_status(res)?.json().await?;
 
-    let r: Value = response.json().await?;
+    // No description in the user's language: use the English one.
+    if language != FALLBACK_LANGUAGE && is_blank(&r["overview"]) {
+        let english = NETWORK_MANAGER
+            .external_client
+            .get(&url)
+            .query(&[("api_key", api_key), ("language", FALLBACK_LANGUAGE)])
+            .send()
+            .await;
+        if let Ok(response) = check_status(english) {
+            if let Ok(english) = response.json::<Value>().await {
+                r["overview"] = english["overview"].clone();
+            }
+        }
+    }
 
     let mut obj = serde_json::Map::new();
     obj.insert(
@@ -504,40 +556,50 @@ pub async fn get_media_details(
     Ok(Value::Object(obj))
 }
 
+async fn fetch_season(
+    api_key: &str,
+    tmdb_id: &str,
+    season_num: u32,
+    language: &str,
+) -> Result<Value, AppError> {
+    let url = format!("{}/tv/{}/season/{}", TMDB_API_BASE, tmdb_id, season_num);
+    let res = NETWORK_MANAGER
+        .external_client
+        .get(&url)
+        .query(&[("api_key", api_key), ("language", language)])
+        .send()
+        .await;
+
+    Ok(check_status(res)?.json().await?)
+}
+
 pub async fn get_tv_season_episodes(
     api_key: &str,
     tmdb_id: &str,
     season_num: u32,
 ) -> Result<Vec<Value>, AppError> {
-    let url = format!("{}/tv/{}/season/{}", TMDB_API_BASE, tmdb_id, season_num);
-    let res = NETWORK_MANAGER
-        .external_client
-        .get(&url)
-        .query(&[("api_key", api_key), ("language", "en-US")])
-        .send()
-        .await;
+    let language = crate::settings::metadata_language();
+    let mut r = fetch_season(api_key, tmdb_id, season_num, &language).await?;
 
-    let response = match res {
-        Ok(r) => {
-            if r.status() == reqwest::StatusCode::NOT_FOUND {
-                return Err(AppError::Custom("NOT_FOUND".to_string()));
-            } else if r.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
-                let mut retry_after = 1; // Default to 1 second
-                if let Some(val) = r.headers().get("Retry-After") {
-                    if let Ok(str_val) = val.to_str() {
-                        if let Ok(secs) = str_val.parse::<u64>() {
-                            retry_after = secs;
-                        }
+    // Descriptions that aren't translated come back empty: use English for those.
+    let untranslated = r["episodes"].as_array().is_some_and(|eps| eps.iter().any(|ep| is_blank(&ep["overview"])));
+    if untranslated && language != FALLBACK_LANGUAGE {
+        if let Ok(english) = fetch_season(api_key, tmdb_id, season_num, FALLBACK_LANGUAGE).await {
+            if is_blank(&r["overview"]) {
+                r["overview"] = english["overview"].clone();
+            }
+            let english_episodes = english["episodes"].as_array().cloned().unwrap_or_default();
+            for ep in r["episodes"].as_array_mut().into_iter().flatten() {
+                let same = english_episodes.iter().find(|e| e["episode_number"] == ep["episode_number"]);
+                if let Some(same) = same.filter(|_| is_blank(&ep["overview"])) {
+                    ep["overview"] = same["overview"].clone();
+                    if is_blank(&ep["name"]) {
+                        ep["name"] = same["name"].clone();
                     }
                 }
-                return Err(AppError::Custom(format!("RATE_LIMIT:{}", retry_after)));
             }
-            r
         }
-        Err(e) => return Err(crate::network::NetworkManager::handle_error(e)),
-    };
-
-    let r: Value = response.json().await?;
+    }
 
     let season_overview = crate::sanitizer::sanitize_text(
         r["overview"].as_str().unwrap_or(""),
@@ -548,8 +610,15 @@ pub async fn get_tv_season_episodes(
     let mut formatted = Vec::new();
 
     for ep_value in episodes {
-        // Attempt to parse into our typed struct to safely extract runtime
-        let tmdb_ep: crate::models::TmdbEpisode = serde_json::from_value(ep_value)?;
+        // Attempt to parse into our typed struct to safely extract runtime.
+        // One odd episode shouldn't cost the user the whole season.
+        let tmdb_ep: crate::models::TmdbEpisode = match serde_json::from_value(ep_value) {
+            Ok(ep) => ep,
+            Err(e) => {
+                tracing::warn!("[TMDB] ⚠️ Skipping an unreadable episode of show {} season {}: {}", tmdb_id, season_num, e);
+                continue;
+            }
+        };
 
         let mut obj = serde_json::Map::new();
         obj.insert(
@@ -598,15 +667,14 @@ pub async fn get_tv_season_episodes(
 
 pub async fn get_collection_details(api_key: &str, collection_id: i32) -> Result<Value, AppError> {
     let url = format!("{}/collection/{}", TMDB_API_BASE, collection_id);
-    let r: Value = NETWORK_MANAGER
+    let language = crate::settings::metadata_language();
+    let response = NETWORK_MANAGER
         .external_client
         .get(&url)
-        .query(&[("api_key", api_key), ("language", "en-US")])
+        .query(&[("api_key", api_key), ("language", language.as_str())])
         .send()
-        .await
-        .map_err(crate::network::NetworkManager::handle_error)?
-        .json()
-        .await?;
+        .await;
+    let r: Value = check_status(response)?.json().await?;
 
     Ok(r)
 }

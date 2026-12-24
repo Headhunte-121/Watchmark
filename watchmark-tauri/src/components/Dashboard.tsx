@@ -14,6 +14,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { NewSeasonAlertBanner, NewSeasonAlert } from "./NewSeasonAlertBanner";
 import { UpcomingAiringRow, UpcomingAiring } from "./UpcomingAiringRow";
+import { LoadError } from "./ui/LoadError";
 import { NewSeasonBadge } from "./ui/NewSeasonBadge";
 import { NewEpisodeBadges } from "./ui/NewEpisodeBadges";
 
@@ -84,6 +85,8 @@ import { listen } from "@tauri-apps/api/event";
 export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery = "" }: { onMediaSelect: (id: number) => void, refreshTrigger: number, searchQuery?: string }) {
   const { isCinemaMode } = useAppStore();
   const [data, setData] = useState<DashboardData | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
   const [upcomingAirings, setUpcomingAirings] = useState<UpcomingAiring[]>([]);
   const [seasonAlerts, setSeasonAlerts] = useState<NewSeasonAlert[]>([]);
   const [heroIndex, setHeroIndex] = useState(0);
@@ -130,10 +133,14 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
   useEffect(() => {
     asyncInvoke<DashboardData>("get_dashboard_data")
       .then(res => {
-        if (res) setData(res);
+        if (res) {
+          setData(res);
+          setLoadError(null);
+        }
       })
       .catch((err) => {
         logger.error("Failed to load dashboard data", err);
+        setLoadError(String(err?.message ?? err));
       });
 
     asyncInvoke<UpcomingAiring[]>("get_upcoming_airings")
@@ -151,7 +158,7 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
       .catch((err) => {
         logger.error("Failed to load new season alerts", err);
       });
-  }, [refreshTrigger, asyncInvoke]);
+  }, [refreshTrigger, retry, asyncInvoke]);
 
   useEffect(() => {
     const unlistenAutoUpdate = listen("shows-auto-updated", () => {
@@ -222,6 +229,10 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
       a.ep_title?.toLowerCase().includes(q)
     );
   }, [upcomingAirings, searchQuery]);
+
+  if (!data && loadError !== null) {
+    return <LoadError title="Couldn't load the Dashboard" onRetry={() => { setLoadError(null); setRetry(n => n + 1); }} />;
+  }
 
   if (!data) {
     // Skeleton Loading State
@@ -464,6 +475,7 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
                     episodeId: activeHero.id,
                     filePath: activeHero.file_path,
                     lastPosition: activeHero.last_position,
+                    resume: true,
                   }).then(() => {
                     logger.ipcSuccess("VLC successfully launched. Waiting for heartbeat...");
                   }).catch(e => {
@@ -670,6 +682,7 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
                           episodeId: ep.id,
                           filePath: ep.file_path,
                           lastPosition: ep.last_position,
+                          resume: true,
                         }).then(() => {
                            logger.ipcSuccess("VLC successfully launched. Waiting for heartbeat...");
                         }).catch(err => {

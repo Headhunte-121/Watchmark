@@ -415,12 +415,9 @@ export default function SettingsView({ setIsDirty, setSaveCallback }: SettingsVi
       logger.click("'Confirm Restore' button");
       setIsRestoring(true);
       try {
-          // Set a local storage flag so the frontend knows on boot that a restore just finished
-          localStorage.setItem('restore_success', 'true');
           await invoke("prepare_restore", { backupPath: selectedRestoreFile });
           // If successful, app will restart. If we reach here, restart didn't happen immediately but was triggered.
       } catch (e: any) {
-          localStorage.removeItem('restore_success');
           logger.error("Database Restore Failed", e);
           toast.error("Restore failed: " + e);
           setIsRestoring(false);
@@ -710,10 +707,10 @@ export default function SettingsView({ setIsDirty, setSaveCallback }: SettingsVi
                     <div className="grid grid-cols-[250px_1fr] gap-6 items-start py-4 border-b border-white/5 last:border-0">
                         <div>
                             <h3 className="text-sm font-bold text-white">Language</h3>
-                            <p className="text-xs text-gray-500 mt-1">Preferred metadata language.</p>
+                            <p className="text-xs text-gray-500 mt-1">For titles, descriptions and posters from TMDB. Applies to what you add or refresh from now on.</p>
                         </div>
                         <div className="flex gap-2">
-                             {['en-US', 'es-ES', 'fr-FR'].map(lang => (
+                             {([['en-US', 'English'], ['es-ES', 'Español'], ['fr-FR', 'Français']] as const).map(([lang, name]) => (
                                  <button
                                      key={lang}
                                      onClick={() => updateSetting('language', lang)}
@@ -722,7 +719,7 @@ export default function SettingsView({ setIsDirty, setSaveCallback }: SettingsVi
                                          settings.language === lang ? "bg-[#FF6B00] text-white" : "bg-white/5 text-muted hover:bg-white/10"
                                      )}
                                  >
-                                     {lang}
+                                     {name}
                                  </button>
                              ))}
                         </div>
@@ -735,7 +732,7 @@ export default function SettingsView({ setIsDirty, setSaveCallback }: SettingsVi
                     <div className="grid grid-cols-[250px_1fr] gap-6 items-start py-4 border-b border-white/5 last:border-0">
                         <div>
                             <h3 className="text-sm font-bold text-white">Auto-complete Threshold (%)</h3>
-                            <p className="text-xs text-gray-500 mt-1">Percentage required to mark an episode as watched.</p>
+                            <p className="text-xs text-gray-500 mt-1">How much of an episode you have to reach for it to count as watched.</p>
                         </div>
                         <div>
                             <input
@@ -752,7 +749,7 @@ export default function SettingsView({ setIsDirty, setSaveCallback }: SettingsVi
                     <div className="grid grid-cols-[250px_1fr] gap-6 items-start py-4 border-b border-white/5 last:border-0">
                         <div>
                             <h3 className="text-sm font-bold text-white">Binge Grouping (Hours)</h3>
-                            <p className="text-xs text-gray-500 mt-1">Time gap allowed before breaking a binge session block.</p>
+                            <p className="text-xs text-gray-500 mt-1">Plays of the same show closer together than this are shown as one session in History.</p>
                         </div>
                         <div>
                             <input
@@ -769,7 +766,7 @@ export default function SettingsView({ setIsDirty, setSaveCallback }: SettingsVi
                     <div className="grid grid-cols-[250px_1fr] gap-6 items-start py-4 border-b border-white/5 last:border-0">
                         <div>
                             <h3 className="text-sm font-bold text-white">Auto-Resume</h3>
-                            <p className="text-xs text-gray-500 mt-1">Automatically resume from last paused position.</p>
+                            <p className="text-xs text-gray-500 mt-1">Continue where you stopped when you press Play. When off, Play starts from the beginning, and Resume buttons still continue.</p>
                         </div>
                         <div className="flex items-center h-full">
                             <label className="relative inline-flex items-center cursor-pointer">
@@ -1033,21 +1030,6 @@ export default function SettingsView({ setIsDirty, setSaveCallback }: SettingsVi
                                 />
                                 <span className="text-xs text-gray-500">Number of automatic rolling backups to retain (default: 5)</span>
                             </div>
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-[250px_1fr] gap-6 items-start py-4 border-b border-white/5 last:border-0">
-                        <div>
-                            <h3 className="text-sm font-bold text-[#EF4444]">Danger Zone</h3>
-                            <p className="text-xs text-gray-500 mt-1">Irreversible destructive actions.</p>
-                        </div>
-                        <div>
-                             <button
-                                onClick={() => toast.error("Factory reset is not implemented yet.")}
-                                className="px-6 py-3 border border-[#EF4444] text-[#EF4444] hover:bg-[#EF4444] hover:text-white font-bold rounded-xl transition-colors"
-                            >
-                                Factory Reset
-                            </button>
                         </div>
                     </div>
                 </div>

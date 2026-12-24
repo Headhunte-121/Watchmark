@@ -24,7 +24,8 @@ export const useTaskStore = create<TaskState>((set) => ({
   total: 0,
   activeSyncs: {},
   setProgress: (progress, total, isImporting) => set({ progress, total, isImporting }),
-  setScanning: (isScanning: boolean) => set({ isScanning }),
+  // A scan never starts paused, and a finished one isn't paused any more.
+  setScanning: (isScanning: boolean) => set({ isScanning, isScanPaused: false }),
   setScanPaused: (isScanPaused: boolean) => set({ isScanPaused }),
   setOptimizing: (isOptimizing: boolean) => set({ isOptimizing }),
   updateSyncProgress: (id: string, current: number, total: number) => set((state) => {

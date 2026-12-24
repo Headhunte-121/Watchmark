@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use crate::network::{self, Connectivity, ConnectivityReport};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
+use crate::season_import::{save_season, EpisodeDefaults};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::time::sleep;
 
@@ -92,7 +93,7 @@ pub async fn sync_single_show(api_key: &str, show: &TrackedShow) -> Result<bool,
                         let air_date = ep["air_date"].as_str().unwrap_or("");
                         let is_exact = ep["is_exact_date"].as_bool().unwrap_or(!air_date.is_empty());
 
-                        let _ = tx.execute(
+                        tx.execute(
                             "INSERT OR IGNORE INTO Episodes (media_id, season_num, ep_num, \"title\", runtime, still_path, overview, air_date, is_exact_date)
                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             params![
@@ -106,9 +107,9 @@ pub async fn sync_single_show(api_key: &str, show: &TrackedShow) -> Result<bool,
                                 air_date,
                                 is_exact
                             ],
-                        );
+                        )?;
                     }
-                    let _ = tx.commit();
+                    tx.commit()?;
                     updated = true;
                     new_season_detected = true;
                     if season_num > highest_new_season {
@@ -140,7 +141,7 @@ pub async fn sync_single_show(api_key: &str, show: &TrackedShow) -> Result<bool,
                 let runtime = ep["runtime"].as_i64().unwrap_or(0) as i32;
                 let is_exact = ep["is_exact_date"].as_bool().unwrap_or(!air_date.is_empty());
 
-                let res = tx.execute(
+                tx.execute(
                     "INSERT INTO Episodes (media_id, season_num, ep_num, \"title\", runtime, still_path, overview, air_date, is_exact_date)
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                      ON CONFLICT(media_id, season_num, ep_num) DO UPDATE SET
@@ -162,34 +163,32 @@ pub async fn sync_single_show(api_key: &str, show: &TrackedShow) -> Result<bool,
                         air_date,
                         is_exact
                     ],
-                );
-                if res.is_ok() {
-                    updated = true;
-                }
+                )?;
+                updated = true;
             }
-            let _ = tx.commit();
+            tx.commit()?;
         }
     }
 
     // Update Media total_episodes if TMDB has more
     if tmdb_total_episodes > show.total_episodes {
         let conn = get_db_connection()?;
-        let _ = conn.execute(
+        conn.execute(
             "UPDATE Media SET total_episodes = ? WHERE id = ?",
             params![tmdb_total_episodes, show.id],
-        );
+        )?;
         updated = true;
     }
 
     // If a brand new season was detected, register a Season_Alerts notification
     if new_season_detected && highest_new_season > 0 {
         let conn = get_db_connection()?;
-        let _ = conn.execute(
+        conn.execute(
             "INSERT INTO Season_Alerts (media_id, season_num, dismissed)
              VALUES (?, ?, 0)
              ON CONFLICT(media_id) DO UPDATE SET season_num = excluded.season_num, dismissed = 0",
             params![show.id, highest_new_season],
-        );
+        )?;
     }
 
     Ok(updated)
@@ -379,6 +378,8 @@ pub async fn run_background_auto_update(app: AppHandle, force: bool) -> Result<u
                     updated_count += 1;
                 }
             }
+            // The other shows would be refused too.
+            Err(e @ AppError::ApiKeyRejected) => return Err(e),
             Err(e) if is_connectivity_error(&e) => {
                 // Every remaining show would fail the same way: stop, keep the
                 // previous sync time, and resume when TMDB is reachable again.
@@ -525,47 +526,19 @@ pub async fn refresh_season(media_id: i32, season_num: u32) -> Result<usize, App
         return Err(AppError::Custom("Missing TMDB API Key.".to_string()));
     }
 
-    let episodes = get_tv_season_episodes(&api_key, &tmdb_id, season_num).await?;
+    let episodes = get_tv_season_episodes(&api_key, &tmdb_id, season_num)
+        .await
+        .map_err(crate::tmdb::readable)?;
     if episodes.is_empty() {
         return Ok(0);
     }
 
-    let mut conn = get_db_connection()?;
-    let tx = conn.transaction()?;
-    let mut written = 0usize;
-    {
-        let mut stmt = tx.prepare(
-            "INSERT INTO Episodes (media_id, season_num, ep_num, \"title\", runtime, still_path, overview, air_date, is_exact_date)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(media_id, season_num, ep_num) DO UPDATE SET
-                 \"title\" = excluded.title,
-                 overview = excluded.overview,
-                 runtime = CASE WHEN excluded.runtime > 0 THEN excluded.runtime ELSE runtime END,
-                 still_path = CASE WHEN excluded.still_path != '' THEN excluded.still_path ELSE still_path END,
-                 air_date = CASE WHEN is_air_date_manual = 1 OR excluded.air_date = '' THEN air_date ELSE excluded.air_date END,
-                 is_exact_date = CASE WHEN is_air_date_manual = 1 OR excluded.air_date = '' THEN is_exact_date ELSE excluded.is_exact_date END",
-        )?;
-        for ep in &episodes {
-            let episode_number = ep["ep_num"].as_u64().unwrap_or(0) as u32;
-            if episode_number == 0 && season_num != 0 {
-                continue;
-            }
-            let air_date = ep["air_date"].as_str().unwrap_or("");
-            stmt.execute(params![
-                media_id,
-                ep["season_num"].as_u64().unwrap_or(season_num as u64) as u32,
-                episode_number,
-                ep["title"].as_str().unwrap_or("Unknown Title"),
-                ep["runtime"].as_i64().unwrap_or(0) as i32,
-                ep["still_path"].as_str().unwrap_or(""),
-                ep["overview"].as_str().unwrap_or(""),
-                air_date,
-                ep["is_exact_date"].as_bool().unwrap_or(!air_date.is_empty()),
-            ])?;
-            written += 1;
-        }
-    }
-    tx.commit()?;
+    let written = tokio::task::spawn_blocking(move || {
+        let defaults = EpisodeDefaults { status: "Unwatched", watch_count: 0, runtime: 0 };
+        save_season(media_id, season_num, &episodes, defaults).map(|saved| saved.episodes)
+    })
+    .await
+    .unwrap_or_else(|_| Err(AppError::Custom("Task panicked".to_string())))?;
     tracing::info!(action = "season_refreshed", media_id, season = season_num, episodes = written, "[TMDB] 🔄 Season refreshed from TMDB");
     Ok(written)
 }

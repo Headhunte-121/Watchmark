@@ -49,6 +49,8 @@ graph TD
 | `commands.rs` | Most Tauri commands: library, show pages, dashboard, history, search, inbox, settings, maintenance |
 | `db.rs` | Connections, schema creation and migrations |
 | `task_queue.rs` | Serialised background write queue with priorities and retries |
+| `season_import.rs` | Downloading a show's seasons from TMDB and storing them |
+| `play_meter.rs` | Measuring each play: parts watched, pauses, jumps and speed |
 | `vlc.rs` | Launching VLC, polling its status, recording progress and completion |
 | `scanner.rs` | Folder traversal, file-name parsing and matching |
 | `tmdb.rs`, `network.rs` | TMDB API client, image downloads and caching, shared HTTP clients |
@@ -129,7 +131,7 @@ The result is **Online** (TMDB answered), **TmdbBlocked** (a test site answered 
 
 The heartbeat runs at startup, then every 15 seconds while TMDB is unreachable and every 60 seconds otherwise. A connection error or timeout on a real TMDB request also triggers an immediate re-check. When the status returns to Online, `auto_updater::publish_connectivity` runs any background sync that was deferred and retries failed image downloads.
 
-The app contacts these hosts: the TMDB API, TMDB's image server, the two connectivity test endpoints above, and, on first run only, a public GitLab mirror that hosts the Inter font file used by the UI.
+The app contacts these hosts: the TMDB API, TMDB's image server, and the two connectivity test endpoints above. The Inter font used by the UI is part of the app.
 
 ## Frontend structure
 
@@ -155,6 +157,5 @@ What's in place:
 - A Content Security Policy restricts what the WebView can load.
 - The asset protocol and the custom `watchmark://` protocol serve files only from the app's data folder and the folders the user has scanned (since v1.2.2).
 
-Known weaknesses, recorded for future work:
-- The file-system read permissions in `capabilities/default.json` are still broader than needed (they include `C:\Users\**` and any video file).
-- The font is downloaded from a third-party server at first launch without an integrity check.
+Known weakness, recorded for future work:
+- If Windows Credential Manager isn't available, the TMDB API key is stored in `settings.json`, only Base64-encoded.

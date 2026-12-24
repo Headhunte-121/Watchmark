@@ -6,7 +6,6 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod assets;
 pub mod auto_updater;
 mod backup;
 mod commands;
@@ -20,6 +19,7 @@ mod play_meter;
 pub mod network;
 mod sanitizer;
 mod scanner;
+mod season_import;
 mod settings;
 pub mod task_queue;
 mod tmdb;
@@ -52,6 +52,15 @@ use tauri::{
 };
 use tauri_plugin_notification::NotificationExt;
 
+/// Result of a restore that ran at this start, until the UI asks for it.
+pub static RESTORE_OUTCOME: std::sync::Mutex<Option<Result<(), String>>> = std::sync::Mutex::new(None);
+
+fn set_restore_outcome(outcome: Result<(), String>) {
+    if let Ok(mut current) = RESTORE_OUTCOME.lock() {
+        *current = Some(outcome);
+    }
+}
+
 pub fn execute_cold_swap(app_dir: &std::path::Path) {
     let trigger_file_path = app_dir.join(".restore_pending");
 
@@ -77,6 +86,7 @@ pub fn execute_cold_swap(app_dir: &std::path::Path) {
                     let _ = std::fs::remove_file(&pending_db_path);
                     let _ = std::fs::remove_file(&pending_sha256_path);
                     let _ = std::fs::remove_file(&trigger_file_path);
+                    set_restore_outcome(Err("The backup copy was damaged.".to_string()));
                     return;
                 }
             }
@@ -85,6 +95,9 @@ pub fn execute_cold_swap(app_dir: &std::path::Path) {
             if active_db_path.exists() {
                 let _ = std::fs::rename(&active_db_path, &old_db_path);
             }
+            // Leftovers of an earlier restore don't belong to this .old file.
+            let _ = std::fs::remove_file(&old_wal_path);
+            let _ = std::fs::remove_file(&old_shm_path);
             // Rotate stale WAL/SHM files to prevent replay into the newly restored DB
             if active_wal_path.exists() {
                 let _ = std::fs::rename(&active_wal_path, &old_wal_path);
@@ -106,6 +119,8 @@ pub fn execute_cold_swap(app_dir: &std::path::Path) {
                     let _ = std::fs::rename(&old_shm_path, &active_shm_path);
                 }
 
+                let _ = std::fs::remove_file(&trigger_file_path);
+                set_restore_outcome(Err(e.to_string()));
                 let error_msg = format!("Fatal Error: Database Restore Failed during cold-swap. Changes reverted.\n\nError details: {}", e);
                 MessageDialog::new()
                     .set_type(MessageType::Error)
@@ -114,6 +129,7 @@ pub fn execute_cold_swap(app_dir: &std::path::Path) {
                     .show_alert()
                     .unwrap();
             } else {
+                set_restore_outcome(Ok(()));
                 // Success! Clean up the trigger file and pending sidecar.
                 let _ = std::fs::remove_file(&trigger_file_path);
                 if pending_sha256_path.exists() {
@@ -121,6 +137,7 @@ pub fn execute_cold_swap(app_dir: &std::path::Path) {
                 }
             }
         } else {
+            set_restore_outcome(Err("The backup copy was missing.".to_string()));
             // Trigger file exists but pending DB is missing. Corrupt state. Clean up flag.
             let _ = std::fs::remove_file(&trigger_file_path);
             if pending_sha256_path.exists() {
@@ -205,6 +222,8 @@ fn main() {
             models::Settings::default()
         }
     };
+
+    settings::set_metadata_language(&initial_settings.language);
 
     // Initialize Tracing Engine First
     logging::init_tracing(
@@ -323,13 +342,6 @@ fn main() {
                     initial_allowed_roots.push(std::path::PathBuf::from(&settings.last_scanned_path));
                 }
             }
-
-            // 3. Ensure offline fonts are present
-            tauri::async_runtime::spawn(async move {
-                if let Err(e) = assets::ensure_fonts().await {
-                    tracing::error!(action = "init_fonts_error", "[ASSETS] ❌ Failed to ensure fonts: {}", e);
-                }
-            });
 
             let db_queue = std::sync::Arc::new(task_queue::DbTaskQueue::new(app.handle().clone()));
 
@@ -571,7 +583,7 @@ fn main() {
                                 let result = match last {
                                     None => Err("Nothing has been played yet.".to_string()),
                                     Some((_, episode_id, status, position, Some(file))) if status != "Completed" => {
-                                        vlc::play_episode_cmd(app_handle.clone(), episode_id, file, position.into(), state)
+                                        vlc::play_episode_cmd(app_handle.clone(), episode_id, file, position.into(), Some(true), state)
                                             .await
                                             .map_err(|e| e.to_string())
                                     }
@@ -848,6 +860,7 @@ fn main() {
             commands::update_media_rating,
             commands::export_database,
             commands::prepare_restore,
+            commands::take_restore_result,
             commands::frontend_log,
             commands::check_path_exists,
             commands::auto_detect_vlc,

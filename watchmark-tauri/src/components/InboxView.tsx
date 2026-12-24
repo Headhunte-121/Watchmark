@@ -6,7 +6,7 @@ import { formatLocaleDate } from "../utils/dateFormatter";
 import { toast } from "../utils/toast";
 import { open } from "@tauri-apps/plugin-dialog";
 import { formatWindowsPath } from "../utils/pathUtils";
-import { IMPORT_TIMEOUT_MS, invokeWithTimeout } from "../utils/ipc";
+import { IMPORT_TIMEOUT_MS, invokeWithTimeout, missingSeasonsMessage } from "../utils/ipc";
 import { invoke } from "@tauri-apps/api/core";
 import { useTaskStore } from "../store/useTaskStore";
 import { useAsyncInvoke } from "../hooks/useAsyncInvoke";
@@ -169,14 +169,15 @@ export default function InboxView({ onMatch }: any) {
     if (!selectedGroup) return;
     logger.inboxMatch(tmdbId);
     try {
-      await asyncInvoke("assign_unmatched_to_tracker", {
+      const missing = await asyncInvoke<number[]>("assign_unmatched_to_tracker", {
         tmdbId,
         mediaType,
         groupKey: selectedGroup
       }, IMPORT_TIMEOUT_MS);
       const matchedGroup = unmatched.find(g => g.group_key === selectedGroup);
       logger.inboxSuccess(matchedGroup?.files?.length || 0, `TMDB ID: ${tmdbId}`);
-      toast.success(`Successfully assigned files to tracker!`);
+      if (missing?.length) toast.error(missingSeasonsMessage(missing), { duration: 12000 });
+      else toast.success(`Successfully assigned files to tracker!`);
       setSelectedGroup(null);
       setIsModalOpen(false);
       fetchUnmatched();

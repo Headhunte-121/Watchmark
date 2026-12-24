@@ -41,6 +41,10 @@ pub enum AppError {
     #[error("Network Offline")]
     NetworkOffline,
 
+    /// TMDB answered, but doesn't accept the API key.
+    #[error("TMDB rejected the API key")]
+    ApiKeyRejected,
+
     /// The internet works but TMDB can't be reached (e.g. blocked by the ISP).
     #[error("TMDB is unreachable from this network")]
     TmdbUnreachable,
@@ -68,8 +72,15 @@ impl Serialize for AppError {
                 state.serialize_field("code", "BLOCKED")?;
                 state.serialize_field(
                     "message",
-                    "Network Access Blocked. Please check your Windows Firewall settings.",
+                    "Windows or your security software is blocking WatchMark's internet access. Allow WatchMark in your firewall and try again.",
                 )?;
+                state.end()
+            }
+            AppError::ApiKeyRejected => {
+                let mut state = serializer.serialize_struct("AppError", 3)?;
+                state.serialize_field("type", "NetworkError")?;
+                state.serialize_field("code", "API_KEY_REJECTED")?;
+                state.serialize_field("message", "TMDB didn't accept your API key. Check it in Settings.")?;
                 state.end()
             }
             AppError::NetworkOffline => {

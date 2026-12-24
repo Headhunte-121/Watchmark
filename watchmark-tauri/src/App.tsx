@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { LayoutDashboard, Tv, Film, Search, Inbox, Clock, Settings, Menu, XCircle } from "lucide-react";
 import { clsx, type ClassValue } from "clsx";
@@ -86,46 +87,18 @@ function App() {
 
     document.addEventListener("scroll", handleWindowScroll, { capture: true, passive: true });
 
-    // Setup dynamic font
-    import("@tauri-apps/api/core").then(({ invoke, convertFileSrc }) => {
-        invoke<string>("get_app_data_dir").then(appDataDir => {
-            // Convert backslashes for windows paths to avoid regex parsing issues
-            const cleanPath = appDataDir.replace(/\\/g, '/');
-            const fontPath = `${cleanPath}/fonts/Inter-Variable.woff2`;
-            const assetUrl = convertFileSrc(fontPath);
-
-            // Inject global font-face
-            const style = document.createElement('style');
-            style.innerHTML = `
-                @font-face {
-                    font-family: 'Inter';
-                    font-style: normal;
-                    font-weight: 100 900;
-                    font-display: swap;
-                    src: url('${assetUrl}') format('woff2');
-                }
-            `;
-            document.head.appendChild(style);
-        }).catch(e => {
-            console.error("Failed to fetch AppData dir for fonts:", e);
-        });
-    });
-
-    // Check for successful restore flag
-    if (localStorage.getItem('restore_success') === 'true') {
-        localStorage.removeItem('restore_success');
-
-        // Count what was restored for the confirmation message.
-        import("@tauri-apps/api/core").then(({ invoke }) =>
-            invoke<string[]>("get_library_tmdb_keys")
-        ).then((keys) => {
-            const count = Array.isArray(keys) ? keys.length : 0;
-            toast.success(`Library restored: ${count} ${count === 1 ? "title" : "titles"} recovered.`, { duration: 5000 });
-        }).catch(e => {
-            logger.error("Failed to count restored titles", e);
-            toast.success("Library restored.");
-        }).finally(() => setRefreshTrigger(prev => prev + 1));
-    }
+    // If a backup was restored at this start, say how that went.
+    invoke<{ titles: number; error: string | null } | null>("take_restore_result")
+      .then((result) => {
+        if (!result) return;
+        if (result.error) {
+          toast.error(`The backup wasn't restored, so your library is as it was. ${result.error}`, { duration: 12000 });
+        } else {
+          toast.success(`Library restored: ${result.titles} ${result.titles === 1 ? "title" : "titles"}.`, { duration: 5000 });
+          setRefreshTrigger(prev => prev + 1);
+        }
+      })
+      .catch(e => logger.error("Failed to read the restore result", e));
 
     return () => {
         document.removeEventListener("scroll", handleWindowScroll, { capture: true });

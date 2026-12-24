@@ -35,7 +35,6 @@ All app data is under `%LOCALAPPDATA%\WatchMark\WatchMark\data\`:
 | `db\watchmark.db` | The SQLite database (plus `-wal` and `-shm` files while the app runs) |
 | `backups\` | Automatic backups (`.bak`) and their `.sha256` checksum files |
 | `cache\posters`, `cache\backdrops`, `cache\stills` | Downloaded artwork |
-| `fonts\` | The Inter font, downloaded on first launch |
 | `settings.json` | Settings (the TMDB key is kept in Windows Credential Manager instead, under `WatchMark`) |
 | `WatchMark.log` | The log file |
 

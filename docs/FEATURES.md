@@ -35,7 +35,7 @@ WatchMark doesn't play video itself. It starts **VLC Media Player** and watches 
 
 | What happened | Result |
 | :--- | :--- |
-| You watched at least 90% (for clips under 5 minutes: all but the last 30 seconds) | Episode marked **Completed**, watch count increased, resume position reset |
+| You watched at least 90%, or the **Auto-complete Threshold** you set (for clips under 5 minutes: all but the last 30 seconds) | Episode marked **Completed**, watch count increased, resume position reset |
 | The file reached its end but VLC is still open | Saved right away, without waiting for VLC to close |
 | You closed WatchMark while VLC was playing | Progress up to then is saved |
 | You stopped earlier but watched at least 5% (or 10 seconds for short clips) | Episode marked **Watching**, position saved for resume |
@@ -148,7 +148,7 @@ Files the scanner couldn't match are grouped by their guessed show name.
   - **Runtime:** the length of the episodes, as far as you played them.
   - Episodes that were only marked as watched count towards neither.
 - Hover over an episode's times to see how much of the file you saw and how long it was paused.
-- Several episodes of the same show watched within 6 hours of each other appear as one session, with a strip of episode images in the order you watched them. Expand it to see and play each episode.
+- Several episodes of the same show watched within 6 hours of each other (**Binge Grouping** in Settings) appear as one session, with a strip of episode images in the order you watched them. Expand it to see and play each episode.
 - Each entry shows the time, its state (**Watched**, how far you got, or added from an earlier time), how often you opened it in the session, and how long after airing you watched it. If you opened an episode more than once in a session, the most complete play is shown. Things you only marked as watched take a single line.
 - **Calendar:** each day shows the poster of what you watched most. It follows the timeline as you scroll, and clicking a day jumps to it. Below it are the month's totals and most watched titles; click one to see only its history. In a narrow window it opens from the **Calendar** button.
 - **Search** from the box at the top of the window, by show, movie, episode title or a code such as `S1E3`. Filter by **All**, **TV Shows** or **Movies**. The calendar and totals follow the search and filters.

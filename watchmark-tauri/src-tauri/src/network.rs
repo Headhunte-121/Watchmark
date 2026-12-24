@@ -274,7 +274,7 @@ impl NetworkManager {
             if status == reqwest::StatusCode::FORBIDDEN
                 || status == reqwest::StatusCode::UNAUTHORIZED
             {
-                return AppError::NetworkBlocked;
+                return AppError::ApiKeyRejected;
             }
         }
 

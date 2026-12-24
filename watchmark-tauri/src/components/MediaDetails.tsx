@@ -9,7 +9,8 @@ import { Play, ArrowLeft, Star, Trash2, CloudOff, Clock, Calendar, CheckCircle2,
 import { formatLocaleDate, formatRuntime } from "../utils/dateFormatter";
 import { useUiStore } from "../store/uiStore";
 import { useAsyncInvoke } from "../hooks/useAsyncInvoke";
-import { IMPORT_TIMEOUT_MS } from "../utils/ipc";
+import { IMPORT_TIMEOUT_MS, missingSeasonsMessage } from "../utils/ipc";
+import { LoadError } from "./ui/LoadError";
 import { toast } from "../utils/toast";
 import { tmdbUnavailableReason } from "../utils/connectivity";
 import { StarRating } from "./ui/StarRating";
@@ -22,6 +23,8 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
   const { showConfirm, setProcessing } = useUiStore();
   const { isApiAuthorized, isOffline, isCinemaMode, connectivity } = useAppStore();
   const [data, setData] = useState<any>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [activeSeason, setActiveSeason] = useState<number>(1);
   const [showFullSynopsis, setShowFullSynopsis] = useState<boolean>(false);
@@ -39,6 +42,7 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
   /** Shows fresh data. It already includes toggles made since the last load. */
   const applyData = useCallback((res: any) => {
     setData(res);
+    setLoadFailed(false);
     setCompletedCountDiff(0);
   }, []);
 
@@ -125,10 +129,17 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
           }
         }
       })
-      .catch(console.error);
+      .catch((err) => {
+        logger.error("Failed to load the title", err);
+        setLoadFailed(true);
+      });
 
     loadNextEpisode();
-  }, [mediaId, refreshTrigger, asyncInvoke, applyData, loadNextEpisode]);
+  }, [mediaId, refreshTrigger, retry, asyncInvoke, applyData, loadNextEpisode]);
+
+  if (!data && loadFailed) {
+    return <LoadError title="Couldn't load this title" onRetry={() => { setLoadFailed(false); setRetry(n => n + 1); }} />;
+  }
 
   if (!data) {
     return (
@@ -355,7 +366,7 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
                 logger.click(`'Refresh Data' for '${data.title}'`);
                 setIsRefreshing(true);
                 try {
-                  await asyncInvoke("add_to_tracker", {
+                  const missing = await asyncInvoke<number[]>("add_to_tracker", {
                     tmdbId: data.tmdb_id,
                     mediaType: data.type,
                     archive: false
@@ -365,7 +376,8 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
                       applyData(res);
                       logger.ipcSuccess(`Metadata Refreshed from TMDB for '${data.title}'.`);
                   }
-                  toast.success("Data Refreshed Successfully");
+                  if (missing?.length) toast.error(missingSeasonsMessage(missing), { duration: 12000 });
+                  else toast.success("Data Refreshed Successfully");
                 } catch (e: any) {
                   logger.error("Metadata Refresh Failed", e);
                   toast.error(`Refresh Failed: ${e}`);
@@ -863,9 +875,9 @@ function EpisodeRow({ ep, data, setContextMenu, processingRef, setCompletedCount
                       }}
                       className={`w-8 h-8 shrink-0 flex items-center justify-center transition-colors`}
                     >
-                      {localStatus === 'Completed' || (localLastPosition > 0 && ep.runtime > 0 && (localLastPosition / (ep.runtime * 60)) > 0.90) ? (
+                      {localStatus === 'Completed' ? (
                         <CheckCircle2 className="w-6 h-6 text-[#10B981] fill-[#10B981]/20" strokeWidth={1.5} />
-                      ) : localLastPosition > 0 && ep.runtime > 0 && (localLastPosition / (ep.runtime * 60)) >= 0.05 && (localLastPosition / (ep.runtime * 60)) <= 0.90 ? (
+                      ) : localLastPosition > 0 && ep.runtime > 0 && (localLastPosition / (ep.runtime * 60)) >= 0.05 ? (
                         <CircleDashed
                           className="w-6 h-6 text-[#FF6B00] hover:text-[#FF6B00]/80 transition-colors"
                           strokeWidth={1.5}
@@ -877,6 +889,7 @@ function EpisodeRow({ ep, data, setContextMenu, processingRef, setCompletedCount
                                 episodeId: ep.id,
                                 filePath: ep.file_path,
                                 lastPosition: localLastPosition,
+                                resume: true,
                               }).catch(err => {
                                 toast.error(`VLC Launch Failed: ${err}`);
                               });
@@ -922,7 +935,7 @@ function EpisodeRow({ ep, data, setContextMenu, processingRef, setCompletedCount
                       {ep.air_date && (
                         <>
                           <span className="mx-2 text-white/20">•</span>
-                          {new Date(ep.air_date) > new Date() ? (
+                          {ep.is_unaired ? (
                             <span className="text-[#FF6B00] font-bold">UNAIRED</span>
                           ) : (
                             <span className="text-[#8E929C]">{formatLocaleDate(ep.air_date)}</span>

@@ -333,6 +333,14 @@ pub async fn vlc_heartbeat(
         }
     }
 
+    // "Auto-complete Threshold" in Settings: how much counts as watched.
+    let watched_threshold = app_handle
+        .state::<crate::commands::AppState>()
+        .settings
+        .read()
+        .map(|s| s.auto_complete_threshold.clamp(1, 100) as f64 / 100.0)
+        .unwrap_or(0.90);
+
     let mut has_overridden_runtime = false;
 
     let mut is_initial_probe = true;
@@ -469,7 +477,7 @@ pub async fn vlc_heartbeat(
                     // save it now instead of whenever VLC is closed. A stop in the
                     // middle doesn't end the session: the user may press play again.
                     let reached_end = last_length > 0.0
-                        && (session_snapshot_time >= last_length * 0.9
+                        && (session_snapshot_time >= last_length * watched_threshold
                             || last_length - session_snapshot_time <= 10.0);
                     if is_stopped_state && length <= 0.0 && reached_end {
                         tracing::info!("[VLC] 🏁 Reached the end of the file. Saving the session.");
@@ -621,10 +629,10 @@ pub async fn vlc_heartbeat(
 
         let final_runtime_seconds = final_runtime_minutes * 60.0;
 
-        let mut completion_threshold = 0.90;
+        let mut completion_threshold = watched_threshold;
         // Handling short-form media (clips) < 5 minutes
         if final_runtime_seconds > 0.0 && final_runtime_seconds < 300.0 {
-            completion_threshold = (final_runtime_seconds - 30.0) / final_runtime_seconds;
+            completion_threshold = completion_threshold.min((final_runtime_seconds - 30.0) / final_runtime_seconds);
         }
 
         // 4.13.4 Rapid Scrubbing/End-of-File Detection
@@ -763,6 +771,8 @@ pub async fn play_episode_cmd(
     episode_id: i32,
     file_path: String,
     last_position: serde_json::Value,
+    // The user chose to resume, whatever the Auto-Resume setting says.
+    resume: Option<bool>,
     state: tauri::State<'_, crate::commands::AppState>,
 ) -> Result<(), AppError> {
     tracing::info!("[VLC] 🎬 Preparing to launch VLC player...");
@@ -817,7 +827,8 @@ pub async fn play_episode_cmd(
         serde_json::Value::String(s) => s.parse::<f64>().map(|f| f.round() as i32).unwrap_or(0),
         _ => 0,
     };
-    let start_sec = if raw_pos > 0 { raw_pos } else { 0 };
+    let auto_resume = state.settings.read().map(|s| s.auto_resume).unwrap_or(true);
+    let start_sec = if raw_pos > 0 && (auto_resume || resume == Some(true)) { raw_pos } else { 0 };
 
     // One launch at a time: a double click must not start two VLCs.
     let _launch_guard = LAUNCH_LOCK.lock().await;
@@ -877,7 +888,7 @@ pub async fn play_episode_cmd(
 
                         if last_media_id == media_id {
                             let now = chrono::Utc::now().timestamp();
-                            if now - last_timestamp < 21600 {
+                            if now - last_timestamp < crate::commands::history_session_gap(&state) {
                                 if let Some(sid) = last_session_id {
                                     if !sid.is_empty() {
                                         session_id = sid;

@@ -3,7 +3,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { Search, Tv, Clapperboard, XCircle } from "lucide-react";
 import { formatLocaleDate } from "../utils/dateFormatter";
 import { useAsyncInvoke } from "../hooks/useAsyncInvoke";
-import { IMPORT_TIMEOUT_MS } from "../utils/ipc";
+import { IMPORT_TIMEOUT_MS, missingSeasonsMessage } from "../utils/ipc";
 import { logger } from "../utils/logger";
 import { motion } from "framer-motion";
 import { toast } from "../utils/toast";
@@ -322,13 +322,14 @@ export default function SearchTMDB({ initialQuery, onMediaSelect: _onMediaSelect
                     logger.click(`'+ Add to Tracker' for '${item.title}'`);
                     const itemId = `${item.type}-${item.tmdb_id}`;
                     setAddingIds(prev => new Set(prev).add(itemId));
-                    asyncInvoke("add_to_tracker", {
+                    asyncInvoke<number[]>("add_to_tracker", {
                       tmdbId: item.tmdb_id,
                       mediaType: item.type,
                       archive: false
-                    }, IMPORT_TIMEOUT_MS).then(() => {
+                    }, IMPORT_TIMEOUT_MS).then((missing) => {
                       logger.ipcSuccess(`'${item.title}' added successfully.`);
-                      toast.success("Added to Tracker!");
+                      if (missing?.length) toast.error(missingSeasonsMessage(missing), { duration: 12000 });
+                      else toast.success("Added to Tracker!");
                       setTrackedIds(prev => new Set(prev).add(itemId));
                       setAddingIds(prev => {
                           const next = new Set(prev);

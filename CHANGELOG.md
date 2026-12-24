@@ -15,10 +15,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 * Progress is saved every minute while you watch instead of every 5 minutes.
+* Unmarking an episode only takes back the entry that marking it made. What you really watched in VLC stays in your history.
+* The font is part of the app now instead of being downloaded on first start.
+
+### Removed
+* The **Factory Reset** button in Settings, which only said it wasn't available.
 
 ### Fixed
 * The Dashboard's **Hours Watched** counted every play, and everything marked as watched, at full length, which could more than double the number. It now matches History.
 * The Dashboard's **Shows Tracked** showed how many titles you had completed. It now counts your shows.
+* **Four settings had no effect** and now work: **Auto-complete Threshold**, **Binge Grouping**, **Auto-Resume** and **Language**. With another language, descriptions TMDB hasn't translated are shown in English.
+* Adding a show could silently leave out a season that failed to download. WatchMark now tries again, and tells you which season is missing if it still fails.
+* An error page from TMDB could be read as an empty season, or as a show called "Unknown Title".
+* A restore that failed still said "Library restored". You're now told that it failed and why.
+* A firewall blocking WatchMark was reported as an invalid TMDB key, and stopped everything that uses TMDB until a restart.
+* Episodes airing today counted as unaired, and couldn't be played, until midnight in London.
+* If the Dashboard or a title couldn't be loaded, it kept loading forever. You now get a message and a **Try again** button.
+* A crash while saving settings could reset all of them.
+* A background update that couldn't be saved still announced a new season.
+* After cancelling a paused scan, the next scan looked paused.
+
+### Security
+* The window can no longer read files itself or start programs, which it never needed.
 
 ## [1.2.3] - 2026-12-24
 

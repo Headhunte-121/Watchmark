@@ -4,6 +4,13 @@ import { logger } from "./logger";
 /** For commands that import a title with all its seasons. Longer than the backend's own limit. */
 export const IMPORT_TIMEOUT_MS = 16 * 60 * 1000;
 
+/** Message for the seasons an import returned as missing. */
+export function missingSeasonsMessage(seasons: number[]): string {
+  const names = seasons.map(n => (n === 0 ? "the specials" : `season ${n}`));
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+  return `Everything was added except ${list}, which couldn't be downloaded. Press Refresh Data on the show's page to try again.`;
+}
+
 /**
  * A wrapper around Tauri's invoke that enforces a strict timeout.
  *

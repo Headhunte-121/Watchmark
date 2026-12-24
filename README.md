@@ -219,7 +219,7 @@ There are no automated frontend or end-to-end tests yet. See [Testing](docs/test
 - **VLC's interface listens on `127.0.0.1` only**, on a free port with a new 16-character password for every session.
 - **The TMDB API key is stored in Windows Credential Manager**, external requests are HTTPS-only, and values from users or TMDB are passed to SQL as bound parameters.
 - **File access is limited** (since v1.2.2): the app's image and file protocols serve only its own data folder and the folders you scan.
-- **Known weakness:** the file-system read permissions given to the frontend are still broader than needed. See [System design](docs/architecture/SYSTEM_DESIGN.md#security-notes).
+- **The window can't touch your files itself:** it has no file-system or program-launching permissions, so all file access goes through the Rust backend.
 
 ---
 

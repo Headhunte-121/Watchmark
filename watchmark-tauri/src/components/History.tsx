@@ -487,6 +487,8 @@ export default function History({ onNavigateToMedia, searchQuery, onClearSearch,
         episodeId: entry.episode_id,
         filePath: entry.file_path,
         lastPosition: entry.watch_state === "partial" ? entry.resume_position : 0,
+        // The button says "Resume at …", so do that whatever the setting.
+        resume: true,
       });
       logger.ipcSuccess("VLC playback launched from History");
     } catch (e) {

@@ -7,46 +7,10 @@
   ],
   "permissions": [
     "core:default",
-    "opener:default",
     "dialog:default",
     "dialog:allow-save",
     "dialog:allow-open",
     "shell:default",
-    "shell:allow-open",
-    "shell:allow-execute",
-    "os:default",
-    "notification:default",
-    "fs:default",
-    "fs:allow-appdata-read",
-    "fs:allow-appdata-write",
-    "fs:allow-applocaldata-read",
-    "fs:allow-applocaldata-write",
-    "fs:allow-mkdir",
-    {
-      "identifier": "fs:allow-read",
-      "allow": [
-        { "path": "$APP_LOCAL_DATA/**" },
-        { "path": "$APPDATA/**" },
-        { "path": "C:\\Users\\**" },
-        { "path": "**/*.mkv" },
-        { "path": "**/*.mp4" },
-        { "path": "**/*.avi" }
-      ]
-    },
-    {
-      "identifier": "fs:allow-exists",
-      "allow": [
-        { "path": "$APP_LOCAL_DATA/**" },
-        { "path": "$APPDATA/**" },
-        { "path": "C:\\Users\\**" }
-      ]
-    },
-    {
-      "identifier": "fs:allow-write",
-      "allow": [
-        { "path": "$APP_LOCAL_DATA/**" },
-        { "path": "$APPDATA/**" }
-      ]
-    }
+    "shell:allow-open"
   ]
 }
