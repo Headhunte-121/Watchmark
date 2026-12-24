@@ -87,7 +87,7 @@ Run these on a Windows machine with VLC installed before a release.
 
 ## Verified for v1.2.3
 
-These were checked for the v1.2.3 release, in a separate copy of the app with a copy of a real library (46 shows, 1,069 history rows):
+These were checked for the v1.2.3 release, in a separate copy of the app with a copy of a real library (54 shows, 15 movies, 1,069 history rows):
 - All 90 Rust tests pass, repeatedly.
 - With real VLC: an episode that ends is marked as watched while VLC stays open; starting another closes the old window; one closed after a few seconds leaves its previous status and position; closing WatchMark during playback saves the position, also while minimised.
 - The matcher finds the right title for all 617 real files whose name it can read, and none of the wrong ones.
