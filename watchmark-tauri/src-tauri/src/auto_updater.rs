@@ -145,7 +145,10 @@ pub async fn sync_single_show(api_key: &str, show: &TrackedShow) -> Result<bool,
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                      ON CONFLICT(media_id, season_num, ep_num) DO UPDATE SET
                          \"title\" = excluded.title,
-                         air_date = CASE WHEN (air_date IS NULL OR air_date = '' OR air_date = '0000-00-00') THEN excluded.air_date ELSE air_date END,
+                         -- Follow schedule changes, but never touch a date the user edited.
+                         air_date = CASE WHEN COALESCE(is_air_date_manual, 0) != 0 OR COALESCE(excluded.air_date, '') = '' THEN air_date ELSE excluded.air_date END,
+                         is_exact_date = CASE WHEN COALESCE(is_air_date_manual, 0) != 0 OR COALESCE(excluded.air_date, '') = '' THEN is_exact_date ELSE excluded.is_exact_date END,
+                         overview = CASE WHEN COALESCE(overview, '') = '' THEN excluded.overview ELSE overview END,
                          still_path = CASE WHEN (still_path IS NULL OR still_path = '') THEN excluded.still_path ELSE still_path END,
                          runtime = CASE WHEN (runtime IS NULL OR runtime = 0) THEN excluded.runtime ELSE runtime END",
                     params![
@@ -394,10 +397,16 @@ pub async fn run_background_auto_update(app: AppHandle, force: bool) -> Result<u
         sleep(Duration::from_millis(250)).await;
     }
 
-    // Save updated timestamp
-    let mut updated_settings = settings;
-    updated_settings.last_auto_sync_timestamp = now;
-    let _ = save_settings(&updated_settings);
+    // Remember the run in the live settings. Saving the copy from the start of
+    // the run would undo changes made since, and be undone itself on exit.
+    let state = app.state::<crate::commands::AppState>();
+    let updated_settings = state.settings.write().ok().map(|mut live| {
+        live.last_auto_sync_timestamp = now;
+        live.clone()
+    });
+    if let Some(updated_settings) = updated_settings {
+        let _ = save_settings(&updated_settings);
+    }
 
     if updated_count > 0 {
         tracing::info!(action = "auto_update_complete", updated = updated_count, "Background auto-update completed with updates");

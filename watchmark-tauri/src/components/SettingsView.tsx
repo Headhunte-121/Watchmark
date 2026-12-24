@@ -290,7 +290,13 @@ export default function SettingsView({ setIsDirty, setSaveCallback }: SettingsVi
           .then((res: any) => {
             logger.ipcSuccess(`Scan complete. Found ${res.unmatched_count} unmatched files.`);
             toast.scanComplete(res);
-            setSettings({ ...settings, last_scanned_path: selected });
+            // Remember the folder right away, without touching other unsaved changes.
+            const remember = (prev: any) => ({ ...prev, last_scanned_path: selected });
+            setSettings(remember);
+            setInitialSettings(remember);
+            invoke<any>("get_settings")
+              .then(saved => invoke("save_settings", { settings: remember(saved) }))
+              .catch(e => logger.error("Failed to remember the scanned folder", e));
             setScanStatus("");
             setScanning(false);
           })
@@ -348,7 +354,7 @@ export default function SettingsView({ setIsDirty, setSaveCallback }: SettingsVi
         filters: [{ name: filterName, extensions: filterExtensions }]
       });
       if (selected && typeof selected === 'string') {
-        setSettings({ ...settings, vlc_path: formatWindowsPath(selected) });
+        updateSetting('vlc_path', formatWindowsPath(selected));
       }
     } catch (e: any) {
        if (e?.toString().includes("reading 'invoke'") || e?.toString().includes("window.__TAURI_INTERNALS__")) {

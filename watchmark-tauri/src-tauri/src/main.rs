@@ -136,8 +136,12 @@ fn initiate_graceful_shutdown(app_handle: tauri::AppHandle) {
         return;
     }
 
-    // Save window bounds before exiting
-    if let Some(window) = app_handle.get_webview_window("main") {
+    // Save window bounds before exiting. A minimized window has no real bounds
+    // (Windows reports it at -32000), so keep the previous ones then.
+    if let Some(window) = app_handle
+        .get_webview_window("main")
+        .filter(|w| !w.is_minimized().unwrap_or(false))
+    {
         if let Ok(outer_pos) = window.outer_position() {
             if let Ok(outer_size) = window.inner_size() {
                 if let Some(state) = app_handle.try_state::<commands::AppState>() {
@@ -178,6 +182,7 @@ fn initiate_graceful_shutdown(app_handle: tauri::AppHandle) {
         db_queue.shutdown(tx);
 
         tauri::async_runtime::spawn(async move {
+            vlc::finish_open_sessions().await;
             // Wait for maximum 2 seconds for worker thread to drain
             let _ = tokio::time::timeout(std::time::Duration::from_secs(2), rx).await;
             app_handle.exit(0);
@@ -546,55 +551,43 @@ fn main() {
                             }
                         }
                         "resume" => {
-                            // Resume last show logic to spawn VLC directly
-                            if let Ok(conn) = db::get_db_connection() {
-                                // Simplified: Query to get the last watched episode path.
-                                // Assuming history table has timestamp and episode_id.
-                                let result: rusqlite::Result<(i32, String)> = conn.query_row(
-                                    "SELECT History.episode_id, Local_Files.file_path FROM History
-                                     JOIN Local_Files ON History.episode_id = Local_Files.episode_id
-                                     ORDER BY History.timestamp DESC LIMIT 1",
-                                    [],
-                                    |row: &rusqlite::Row| Ok((row.get(0)?, row.get(1)?)),
-                                );
-
-                                match result {
-                                    Ok((ep_id, file_path)) => {
-                                        // Fetch the position from episodes if available (optional)
-                                        let last_position: i32 = conn.query_row("SELECT last_position FROM Episodes WHERE id = ?1", [ep_id], |row: &rusqlite::Row| row.get(0)).unwrap_or(0);
-
-                                        // Spawn VLC (non-blocking) using vlc.rs functionality or directly.
-                                        let app_handle = app.clone();
-
-                                        tauri::async_runtime::spawn(async move {
-                                            let app_handle_clone = app_handle.clone();
-
-                                            // Handle potential panics from VLC or DB
-                                            let play_result = tokio::task::spawn(async move {
-                                                let state = app_handle_clone.state::<commands::AppState>();
-                                                crate::vlc::play_episode_cmd(app_handle_clone.clone(), ep_id, file_path, serde_json::Value::from(last_position), state).await
-                                            }).await;
-
-                                            match play_result {
-                                                Ok(Err(e)) => {
-                                                    tracing::error!("Error playing from system tray: {}", e);
-                                                }
-                                                Err(e) => {
-                                                    tracing::error!("Task panicked or cancelled from system tray: {:?}", e);
-                                                }
-                                                _ => {}
-                                            }
-                                        });
+                            // Carry on with the show that was played last: the same
+                            // episode if it isn't finished, otherwise the next one.
+                            let app_handle = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let last: Option<(i32, i32, String, i32, Option<String>)> = db::get_readonly_connection()
+                                    .and_then(|conn| conn.query_row(
+                                        "SELECT e.media_id, e.id, COALESCE(e.status, ''), COALESCE(e.last_position, 0),
+                                                (SELECT file_path FROM Local_Files WHERE episode_id = e.id)
+                                         FROM History h JOIN Episodes e ON e.id = h.episode_id
+                                         WHERE COALESCE(h.start_time, '') != ''
+                                         ORDER BY h.timestamp DESC, h.id DESC LIMIT 1",
+                                        [],
+                                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                                    ))
+                                    .ok();
+                                let state = app_handle.state::<commands::AppState>();
+                                let result = match last {
+                                    None => Err("Nothing has been played yet.".to_string()),
+                                    Some((_, episode_id, status, position, Some(file))) if status != "Completed" => {
+                                        vlc::play_episode_cmd(app_handle.clone(), episode_id, file, position.into(), state)
+                                            .await
+                                            .map_err(|e| e.to_string())
                                     }
-                                    Err(_) => {
-                                        let _ = app.notification()
-                                            .builder()
-                                            .title("WatchMark")
-                                            .body("Cannot resume: File not found.")
-                                            .show();
-                                    }
+                                    Some((media_id, ..)) => commands::play_next_episode_cmd(media_id, app_handle.clone(), state)
+                                        .await
+                                        .map_err(|e| e.to_string()),
+                                };
+                                if let Err(e) = result {
+                                    tracing::error!("Couldn't resume from the tray: {}", e);
+                                    let _ = app_handle
+                                        .notification()
+                                        .builder()
+                                        .title("WatchMark")
+                                        .body(format!("Couldn't resume: {}", e))
+                                        .show();
                                 }
-                            }
+                            });
                         }
                         "update" => {
                             if let Some(window) = app.get_webview_window("main") {

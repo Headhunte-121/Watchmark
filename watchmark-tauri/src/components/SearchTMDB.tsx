@@ -3,6 +3,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { Search, Tv, Clapperboard, XCircle } from "lucide-react";
 import { formatLocaleDate } from "../utils/dateFormatter";
 import { useAsyncInvoke } from "../hooks/useAsyncInvoke";
+import { IMPORT_TIMEOUT_MS } from "../utils/ipc";
 import { logger } from "../utils/logger";
 import { motion } from "framer-motion";
 import { toast } from "../utils/toast";
@@ -76,9 +77,14 @@ export default function SearchTMDB({ initialQuery, onMediaSelect: _onMediaSelect
     return () => clearTimeout(timer);
   }, []);
 
+  /** Only the newest search may change the results: an older one can answer later. */
+  const searchSeq = useRef(0);
+
   const performSearch = useCallback(async (searchQuery: string, pageNum: number, append: boolean = false) => {
+    const seq = ++searchSeq.current;
     if (!searchQuery.trim()) {
         setResults([]);
+        setLoading(false);
         return;
     }
 
@@ -91,6 +97,7 @@ export default function SearchTMDB({ initialQuery, onMediaSelect: _onMediaSelect
     setLoading(true);
     try {
       const res: any = await asyncInvoke("perform_tmdb_search", { query: searchQuery, page: pageNum });
+      if (seq !== searchSeq.current) return;
       if (res) {
         if (append) {
             setResults(prev => {
@@ -105,6 +112,9 @@ export default function SearchTMDB({ initialQuery, onMediaSelect: _onMediaSelect
         setHasMore(res.length > 0);
       }
     } catch (e: any) {
+      if (seq !== searchSeq.current) return;
+      // Otherwise the end of the list, still in view, would ask again right away.
+      if (append) setHasMore(false);
       const errStr = typeof e === 'object' && e.message ? e.message : String(e);
       logger.error("TMDB Search Failed", errStr);
       if (errStr.includes("API Key is invalid") || errStr.includes("401") || errStr.includes("Unauthorized") || errStr.includes("API Key was revoked")) {
@@ -116,7 +126,7 @@ export default function SearchTMDB({ initialQuery, onMediaSelect: _onMediaSelect
         toast.error("Search failed: " + errStr);
       }
     } finally {
-      setLoading(false);
+      if (seq === searchSeq.current) setLoading(false);
     }
   }, [asyncInvoke]);
 
@@ -316,7 +326,7 @@ export default function SearchTMDB({ initialQuery, onMediaSelect: _onMediaSelect
                       tmdbId: item.tmdb_id,
                       mediaType: item.type,
                       archive: false
-                    }).then(() => {
+                    }, IMPORT_TIMEOUT_MS).then(() => {
                       logger.ipcSuccess(`'${item.title}' added successfully.`);
                       toast.success("Added to Tracker!");
                       setTrackedIds(prev => new Set(prev).add(itemId));

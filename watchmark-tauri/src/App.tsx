@@ -256,11 +256,16 @@ function App() {
     });
 
     const unlistenCheckUpdates = listen("check-for-updates", () => {
-      toast.info("Checking for updates...");
-      // For now just simulate it, or if there is an updater plugin, call it.
-      setTimeout(() => {
-        toast.success("WatchMark is up to date!");
-      }, 1500);
+      // There is no updater yet, so show the newest release to compare with.
+      Promise.all([import("@tauri-apps/api/app"), import("@tauri-apps/plugin-shell")])
+        .then(async ([{ getVersion }, { open }]) => {
+          toast.info(`You have WatchMark ${await getVersion()}. Opening the latest release in your browser.`, { duration: 6000 });
+          await open("https://github.com/Headhunte-121/Watchmark/releases/latest");
+        })
+        .catch(e => {
+          logger.error("Failed to open the latest release", e);
+          toast.error("Couldn't open the release page: github.com/Headhunte-121/Watchmark/releases");
+        });
     });
 
     return () => {
@@ -501,7 +506,6 @@ function App() {
         </AnimatePresence>
 
         <header
-          data-tauri-drag-region
           className={cn(
             "absolute top-0 left-0 right-0 z-40 h-16 flex-shrink-0 flex items-center justify-between px-4 transition-all duration-300 border-b border-white/5 select-none",
             isHeaderScrolled ? "bg-[#0D0F14]/80 backdrop-blur-md" : "bg-transparent"

@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::process::{Child, Command};
+use tokio_util::sync::CancellationToken;
 
 use crate::db::get_db_connection;
 use crate::error::AppError;
@@ -18,6 +19,7 @@ use rand::distributions::Alphanumeric;
 use rand::Rng;
 use std::net::TcpListener;
 use std::collections::{HashSet, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -29,6 +31,50 @@ lazy_static::lazy_static! {
     static ref REPLACED_VLC: Mutex<HashSet<u32>> = Mutex::new(HashSet::new());
     /// Serialises launches so a double click can't start two VLCs.
     static ref LAUNCH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::new(());
+    /// Cancelled when WatchMark is closing, so a running session is saved first.
+    static ref CLOSING: CancellationToken = CancellationToken::new();
+}
+
+/// Sessions still being tracked, whose result isn't saved yet.
+static OPEN_SESSIONS: AtomicUsize = AtomicUsize::new(0);
+
+/// Waits until every session has been saved, but no longer than `limit`.
+async fn wait_for_open_sessions(limit: Duration) {
+    let deadline = std::time::Instant::now() + limit;
+    while OPEN_SESSIONS.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Saves the progress of whatever is playing. Called when WatchMark closes;
+/// VLC itself keeps running.
+pub async fn finish_open_sessions() {
+    CLOSING.cancel();
+    wait_for_open_sessions(Duration::from_millis(1500)).await;
+}
+
+/// Counts a session as open until it's dropped.
+struct OpenSession;
+
+impl OpenSession {
+    fn start() -> Self {
+        OPEN_SESSIONS.fetch_add(1, Ordering::SeqCst);
+        OpenSession
+    }
+}
+
+impl Drop for OpenSession {
+    fn drop(&mut self) {
+        OPEN_SESSIONS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// What an episode looked like before a session started, so a session that
+/// turns out not to count can be undone.
+#[derive(Clone, Debug)]
+pub struct EpisodeBefore {
+    pub status: String,
+    pub last_position: i32,
 }
 
 /// How long a new VLC gets to bring up its HTTP interface. Cold starts on a
@@ -227,12 +273,13 @@ pub async fn get_vlc_status(endpoint: &VlcEndpoint) -> Option<VlcStatus> {
 }
 
 pub async fn vlc_heartbeat(
-    mut proc: Child,
+    proc: &mut Child,
     endpoint: VlcEndpoint,
     vlc_log: Arc<Mutex<VecDeque<String>>>,
     episode_id: i32,
     session_id: String,
     start_dt_str: String,
+    before: EpisodeBefore,
     app_handle: AppHandle,
 ) {
     let pid = proc.id();
@@ -249,6 +296,7 @@ pub async fn vlc_heartbeat(
     // Session Snapshot for frontend sync
     // Not actually used by frontend yet but maintains state
     let mut session_snapshot_time: f64 = 0.0;
+    let mut last_length: f64 = 0.0;
 
     // Track state for throttling writes
     let mut last_written_time_seconds: f64 = 0.0;
@@ -387,7 +435,21 @@ pub async fn vlc_heartbeat(
                         let _ = app_handle.emit("vlc-livestream-fallback", json!({ "episode_id": episode_id }));
                     }
 
+                    // At the end of a file VLC goes to "stopped" and reports no
+                    // length, but keeps its window open. The episode is over, so
+                    // save it now instead of whenever VLC is closed. A stop in the
+                    // middle doesn't end the session: the user may press play again.
+                    let reached_end = last_length > 0.0
+                        && (session_snapshot_time >= last_length * 0.9
+                            || last_length - session_snapshot_time <= 10.0);
+                    if is_stopped_state && length <= 0.0 && reached_end {
+                        tracing::info!("[VLC] 🏁 Reached the end of the file. Saving the session.");
+                        break;
+                    }
+
                     if length > 0.0 {
+                        last_length = length;
+
                         // Math logic uses f64 clamping.
                         let mut pos = time / length;
                         if pos < 0.0 { pos = 0.0; }
@@ -476,6 +538,10 @@ pub async fn vlc_heartbeat(
                     );
                     let _ = app_handle.emit("vlc-tracking-unavailable", serde_json::json!({ "episodeId": episode_id }));
                 }
+            }
+            _ = CLOSING.cancelled() => {
+                tracing::info!("[VLC] WatchMark is closing. Saving the running session.");
+                break;
             }
             status = proc.wait() => {
                 // VLC process has exited
@@ -576,7 +642,9 @@ pub async fn vlc_heartbeat(
                 "[BACKEND] 🧠 Math evaluated <90% watched. Saving pause state as 'Watching'."
             );
             let _ = conn.execute(
-                "UPDATE Episodes SET status = 'Watching', last_position = ? WHERE id = ? AND status != 'Completed'",
+                // Rewatching a finished episode keeps it watched, but remembers the place.
+                "UPDATE Episodes SET status = CASE WHEN status = 'Completed' THEN status ELSE 'Watching' END,
+                        last_position = ? WHERE id = ?",
                 params![last_time_seconds as i32, episode_id],
             );
             let _ = conn.execute(
@@ -588,60 +656,27 @@ pub async fn vlc_heartbeat(
             tracing::info!("[BACKEND] 🧠 Session abandoned or 0s seek. Handling Oops Guard and Clean State logic.");
 
             // 4.14.4 Zero-Second Reset Mechanism
-            // If the user starts a video and manually seeks to 0 before closing (or within 1 second),
-            // the status reverts to 'Unwatched' and last_position = 0.
-            // However, we must ensure they didn't just open and immediately close the player before
-            // their saved position could be loaded (high_water_mark would be near 0).
-            // A genuine reset requires that they actually reached a point > 1% of the video or > 5 seconds,
-            // OR they were already at 0% to begin with.
-            // If they just opened it, the high water mark will be roughly the same as last_time_seconds (e.g. 0).
-            // If they watched or scrubbed, the high water mark would be notably larger than the last_time_seconds.
-            let is_deliberate_reset =
+            // Seeking back to the very beginning before closing, after having been
+            // further in, is a deliberate "start over": the episode becomes
+            // unwatched again unless it was already completed.
+            let went_back_to_start =
                 (high_water_mark * final_runtime_seconds) > 5.0 && last_time_seconds <= 1.0;
-            let is_pure_unwatched_start =
-                high_water_mark * final_runtime_seconds <= 5.0 && last_time_seconds <= 1.0;
 
-            if is_deliberate_reset || is_pure_unwatched_start {
-                let mut revert_status = true;
-                let mut current_last_pos = 0;
-
-                if let Ok(mut stmt) =
-                    conn.prepare("SELECT status, last_position FROM Episodes WHERE id=?")
-                {
-                    if let Ok(mut rows) = stmt.query(params![episode_id]) {
-                        if let Ok(Some(row)) = rows.next() {
-                            let current_status: String = row.get(0).unwrap_or_default();
-                            current_last_pos = row.get(1).unwrap_or(0);
-
-                            // If it was already completed previously, do not revert to Unwatched.
-                            if current_status == "Completed" {
-                                revert_status = false;
-                            }
-                        }
-                    }
-                }
-
-                // If they immediately closed (pure unwatched start), AND the database already has progress,
-                // do NOT wipe it out. This protects the "Oops, I accidentally clicked play on a 50% watched video" scenario.
-                if is_pure_unwatched_start && current_last_pos > 1 {
-                    tracing::info!("[BACKEND] 🧠 Immediate close detected on partially watched video. Abandoning tracking.");
-                    revert_status = false;
-                }
-
-                if revert_status {
-                    tracing::info!(
-                        "[BACKEND] 🧠 Zero-Second Reset triggered. Reverting to 'Unwatched'."
-                    );
-                    let _ = conn.execute(
-                        "UPDATE Episodes SET status = 'Unwatched', last_position = 0 WHERE id = ?",
-                        params![episode_id],
-                    );
-                }
+            // 4.17.1 Otherwise too little was watched to count. Starting the
+            // session set the status, and the heartbeat may have saved a position,
+            // so put back what was there before.
+            let after = if before.status == "Completed" {
+                EpisodeBefore { last_position: if went_back_to_start { 0 } else { before.last_position }, ..before }
+            } else if went_back_to_start || before.last_position <= 1 {
+                EpisodeBefore { status: "Unwatched".to_string(), last_position: 0 }
             } else {
-                // The 5% "Engagement" Floor (Oops Guard) - 4.17.1
-                // We abort the database write, preserving previous progress in the Episodes table
-                tracing::info!("[BACKEND] 🧠 Math evaluated <5% watched. Abandoning session tracking without affecting existing progress.");
-            }
+                before
+            };
+            tracing::info!("[BACKEND] 🧠 Session doesn't count. Episode is '{}' at {}s.", after.status, after.last_position);
+            let _ = conn.execute(
+                "UPDATE Episodes SET status = ?, last_position = ? WHERE id = ?",
+                params![after.status, after.last_position, episode_id],
+            );
 
             // In both Oops guard and Zero-Second Reset, the session history row must be deleted
             // to keep the History table clean.
@@ -708,6 +743,9 @@ pub async fn play_episode_cmd(
         if let Ok(Some(detected)) = crate::commands::auto_detect_vlc() {
             tracing::info!("[VLC] Auto-detected VLC executable at: {}", detected);
             settings.vlc_path = detected;
+            if let Ok(mut live) = state.settings.write() {
+                live.vlc_path = settings.vlc_path.clone();
+            }
             let _ = crate::settings::save_settings(&settings);
         } else {
             return Err(AppError::Custom(
@@ -745,6 +783,8 @@ pub async fn play_episode_cmd(
     let _launch_guard = LAUNCH_LOCK.lock().await;
 
     kill_active_vlc().await;
+    // Let the previous episode save its progress before this one reads it.
+    wait_for_open_sessions(Duration::from_millis(1500)).await;
 
     match play_in_vlc(&canonical_vlc.to_string_lossy(), &file_path, start_sec) {
         Ok((mut proc, endpoint)) => {
@@ -756,11 +796,21 @@ pub async fn play_episode_cmd(
                 None => Arc::new(Mutex::new(VecDeque::new())),
             };
 
+            // From here until the heartbeat has saved it, the session is open.
+            let open_session = OpenSession::start();
             let mut session_id = uuid::Uuid::new_v4().to_string();
             let start_dt_str = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
 
-            {
+            let before = {
                 let conn = get_db_connection()?;
+
+                let before = conn
+                    .query_row(
+                        "SELECT COALESCE(status, 'Unwatched'), COALESCE(last_position, 0) FROM Episodes WHERE id = ?",
+                        params![episode_id],
+                        |row| Ok(EpisodeBefore { status: row.get(0)?, last_position: row.get(1)? }),
+                    )
+                    .unwrap_or(EpisodeBefore { status: "Unwatched".to_string(), last_position: 0 });
 
                 // Auto-binge detection logic
                 let mut media_id = 0;
@@ -806,25 +856,12 @@ pub async fn play_episode_cmd(
                 params![episode_id, current_timestamp, session_id, start_dt_str],
             )?;
 
-                let mut status = "Unwatched".to_string();
-                let mut stmt = conn.prepare("SELECT status FROM Episodes WHERE id=?")?;
-                let mut rows = stmt.query(params![episode_id])?;
-                if let Some(row) = rows.next()? {
-                    let current_status: String = row.get(0).unwrap_or_default();
-                    if current_status == "Unwatched" {
-                        status = "Watching".to_string();
-                    } else {
-                        status = current_status;
-                    }
-                }
-
-                if status == "Watching" {
-                    let _ = conn.execute(
-                        "UPDATE Episodes SET status='Watching' WHERE id=?",
-                        params![episode_id],
-                    )?;
-                }
-            } // `conn` dropped here
+                conn.execute(
+                    "UPDATE Episodes SET status='Watching' WHERE id=? AND COALESCE(status, 'Unwatched') = 'Unwatched'",
+                    params![episode_id],
+                )?;
+                before
+            }; // `conn` dropped here
 
             let proc_id = proc.id();
             if let Some(pid) = proc_id {
@@ -833,7 +870,16 @@ pub async fn play_episode_cmd(
             }
 
             tokio::spawn(async move {
-                vlc_heartbeat(proc, endpoint, vlc_log, episode_id, session_id, start_dt_str, app_handle).await;
+                vlc_heartbeat(&mut proc, endpoint, vlc_log, episode_id, session_id, start_dt_str, before, app_handle).await;
+                drop(open_session);
+
+                // The session can end before VLC does, for example at the end of
+                // the file. Keep the PID until VLC is really gone, so starting
+                // another episode still closes this window.
+                let _ = proc.wait().await;
+                if let (Some(pid), Ok(mut replaced)) = (proc_id, REPLACED_VLC.lock()) {
+                    replaced.remove(&pid);
+                }
 
                 // Clean up PID when process naturally exits, but only if it's OUR process
                 if let Some(pid) = proc_id {

@@ -252,6 +252,83 @@ pub fn normalize_path(path: &Path) -> String {
     s
 }
 
+/// Lowercase words of a title, without "and" because file names write it as
+/// "and", "&" or nothing at all.
+fn title_words(title: &str) -> Vec<String> {
+    title
+        .to_lowercase()
+        .replace(['\'', '\u{2019}'], "")
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && *w != "and")
+        .map(str::to_string)
+        .collect()
+}
+
+/// Drops what release names add after a title: a year, or a country as in
+/// "The Diplomat US".
+fn without_release_suffix(words: &[String]) -> &[String] {
+    let mut words = words;
+    while words.len() > 1 {
+        let last = words[words.len() - 1].as_str();
+        let is_year = last.len() == 4
+            && (last.starts_with("19") || last.starts_with("20"))
+            && last.chars().all(|c| c.is_ascii_digit());
+        if !is_year && !["us", "uk", "au", "nz", "ca"].contains(&last) {
+            break;
+        }
+        words = &words[..words.len() - 1];
+    }
+    words
+}
+
+/// How well a name taken from a file fits a library title; higher is better,
+/// `None` is no match. `allow_partial` also accepts one name inside the other
+/// ("Paris Has Fallen" for "Has Fallen"), but only whole words and at least two
+/// of them, so "Ted Lasso" never counts as "ted".
+fn title_match_score(name: &[String], title: &[String], allow_partial: bool) -> Option<f64> {
+    if name.is_empty() || title.is_empty() {
+        return None;
+    }
+    let (name_joined, title_joined) = (name.concat(), title.concat());
+    if name_joined == title_joined {
+        return Some(4.0);
+    }
+    let name = without_release_suffix(name);
+    let name_joined = name.concat();
+    if name_joined == title_joined {
+        return Some(3.0);
+    }
+    let similarity = strsim::normalized_levenshtein(&name_joined, &title_joined);
+    if similarity > 0.90 {
+        return Some(1.0 + similarity);
+    }
+    if allow_partial {
+        let (short, long) = if name.len() <= title.len() { (name, title) } else { (title, name) };
+        if short.len() >= 2 && long.windows(short.len()).any(|w| w == short) {
+            return Some(short.concat().len() as f64 / long.concat().len() as f64);
+        }
+    }
+    None
+}
+
+/// The library title that fits a file's name best, if any fits.
+fn best_title_match(
+    name: &str,
+    titles: impl Iterator<Item = (i32, String)>,
+    allow_partial: bool,
+) -> Option<i32> {
+    let name = title_words(name);
+    let mut best: Option<(i32, f64)> = None;
+    for (id, title) in titles {
+        if let Some(score) = title_match_score(&name, &title_words(&title), allow_partial) {
+            if best.map_or(true, |(_, s)| score > s) {
+                best = Some((id, score));
+            }
+        }
+    }
+    best.map(|(id, _)| id)
+}
+
 /// Adds a file to the Inbox. If its title was removed from the Inbox, the file
 /// inherits that and stays hidden.
 const INSERT_UNMATCHED_SQL: &str = "INSERT OR IGNORE INTO Unmatched_Files
@@ -282,7 +359,8 @@ pub fn scan_directory(
         if let Ok(mut rows) = stmt.query([]) {
             while let Ok(Some(row)) = rows.next() {
                 let p: String = row.get(0).unwrap_or_default();
-                existing_paths.insert(p);
+                // Files linked by hand used to be stored as they were typed.
+                existing_paths.insert(normalize_path(Path::new(&p)));
             }
         }
     }
@@ -574,10 +652,6 @@ pub fn scan_directory(
                     let mut matched_ep_id: Option<i32> = None;
 
                     if let Some(ref s_name) = series_name {
-                        let safe_series: String =
-                            s_name.chars().filter(|c| c.is_alphanumeric()).collect();
-                        let safe_series = safe_series.to_lowercase();
-
                         if let (Some(s_num), episodes) = (season_num, &episode_num) {
                             if !episodes.is_empty() {
                                 // TV Show Match
@@ -590,30 +664,7 @@ pub fn scan_directory(
                                     ))
                                 })?;
 
-                                let mut matched_media_id = None;
-                                for (id, title) in shows.flatten() {
-                                    let safe_db_name: String = title
-                                        .chars()
-                                        .filter(|c| c.is_alphanumeric())
-                                        .collect::<String>()
-                                        .to_lowercase();
-
-                                    if safe_series == safe_db_name
-                                        || safe_db_name.contains(&safe_series)
-                                        || safe_series.contains(&safe_db_name)
-                                    {
-                                        matched_media_id = Some(id);
-                                        break;
-                                    }
-
-                                    // Fuzzy matching fallback
-                                    if strsim::normalized_levenshtein(&safe_series, &safe_db_name)
-                                        > 0.90
-                                    {
-                                        matched_media_id = Some(id);
-                                        break;
-                                    }
-                                }
+                                let matched_media_id = best_title_match(s_name, shows.flatten(), true);
 
                                 if let Some(m_id) = matched_media_id {
                                     let mut ep_stmt = tx.prepare(
@@ -642,26 +693,7 @@ pub fn scan_directory(
                                 ))
                             })?;
 
-                            let mut matched_media_id = None;
-                            for (id, title) in movies.flatten() {
-                                let safe_db_name: String = title
-                                    .chars()
-                                    .filter(|c| c.is_alphanumeric())
-                                    .collect::<String>()
-                                    .to_lowercase();
-
-                                if safe_series == safe_db_name {
-                                    matched_media_id = Some(id);
-                                    break;
-                                }
-
-                                if strsim::normalized_levenshtein(&safe_series, &safe_db_name)
-                                    > 0.90
-                                {
-                                    matched_media_id = Some(id);
-                                    break;
-                                }
-                            }
+                            let matched_media_id = best_title_match(s_name, movies.flatten(), false);
 
                             if let Some(m_id) = matched_media_id {
                                 let mut ep_stmt = tx.prepare(

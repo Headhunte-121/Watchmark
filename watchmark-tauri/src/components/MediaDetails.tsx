@@ -1,7 +1,7 @@
 import { logger } from "../utils/logger";
 import { formatImagePath } from "../utils/imageFormat";
 import { Icon } from "./ui/Icon";
-import React, { useState, useEffect, useRef } from "react";
+import React, { useCallback, useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { motion, AnimatePresence } from "framer-motion";
@@ -9,6 +9,7 @@ import { Play, ArrowLeft, Star, Trash2, CloudOff, Clock, Calendar, CheckCircle2,
 import { formatLocaleDate, formatRuntime } from "../utils/dateFormatter";
 import { useUiStore } from "../store/uiStore";
 import { useAsyncInvoke } from "../hooks/useAsyncInvoke";
+import { IMPORT_TIMEOUT_MS } from "../utils/ipc";
 import { toast } from "../utils/toast";
 import { tmdbUnavailableReason } from "../utils/connectivity";
 import { StarRating } from "./ui/StarRating";
@@ -32,6 +33,20 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
   const processingRef = useRef<Set<number>>(new Set());
   const [completedCountDiff, setCompletedCountDiff] = useState<number>(0);
   const [nextEpisodeInfo, setNextEpisodeInfo] = useState<any>(null);
+  /** The title whose season tab has been chosen, so a refresh doesn't switch it. */
+  const seasonChosenFor = useRef<number | null>(null);
+
+  /** Shows fresh data. It already includes toggles made since the last load. */
+  const applyData = useCallback((res: any) => {
+    setData(res);
+    setCompletedCountDiff(0);
+  }, []);
+
+  const loadNextEpisode = useCallback(() => {
+    asyncInvoke("get_next_episode_to_play", { mediaId })
+      .then((res: any) => setNextEpisodeInfo(res))
+      .catch((err) => logger.error("Failed to fetch next episode to play", err));
+  }, [asyncInvoke, mediaId]);
 
   useEffect(() => {
     const handleClick = () => setContextMenu(null);
@@ -72,8 +87,10 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
     asyncInvoke("get_media_details_db", { mediaId })
       .then((res: any) => {
         if (res) {
-          setData(res);
-          if (res.seasons && res.seasons.length > 0) {
+          applyData(res);
+          const keepSeason = seasonChosenFor.current === mediaId;
+          seasonChosenFor.current = mediaId;
+          if (!keepSeason && res.seasons && res.seasons.length > 0) {
             let selected = res.seasons.includes(1) ? 1 : res.seasons[0];
             if (initialSeasonNum !== undefined && res.seasons.includes(initialSeasonNum)) {
                 selected = initialSeasonNum;
@@ -110,14 +127,8 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
       })
       .catch(console.error);
 
-    asyncInvoke("get_next_episode_to_play", { mediaId })
-      .then((res: any) => {
-        setNextEpisodeInfo(res);
-      })
-      .catch((err) => {
-        logger.error("Failed to fetch next episode to play", err);
-      });
-  }, [mediaId, refreshTrigger, asyncInvoke]);
+    loadNextEpisode();
+  }, [mediaId, refreshTrigger, asyncInvoke, applyData, loadNextEpisode]);
 
   if (!data) {
     return (
@@ -132,17 +143,7 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
       setIsBackDisabled(true);
       setTimeout(() => setIsBackDisabled(false), 500);
 
-      // Emit local event to prompt a refetch of library view if completion counts drifted
-      if (completedCountDiff !== 0) {
-        const { emit } = require('@tauri-apps/api/event');
-        emit('UPDATE_LIBRARY_POSTER', { mediaId });
-      }
-
-      if (window.history.length <= 2) {
-         window.location.hash = "#/dashboard";
-      } else {
-         onBack();
-      }
+      onBack();
   };
 
   return (
@@ -237,7 +238,7 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
               {data.title}
             </h1>
             {(() => {
-              const watched = (data.episodes?.filter((e: any) => e.status === "Completed").length || 0) + completedCountDiff;
+              const watched = (data.episodes?.filter((e: any) => e.status === "Completed" && e.season_num > 0).length || 0) + completedCountDiff;
               const total = data.episodes?.filter((e: any) => e.season_num > 0)?.length || 0; // Exclude specials from total math
 
               if (data.type === "TV" && total > 0) {
@@ -358,10 +359,10 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
                     tmdbId: data.tmdb_id,
                     mediaType: data.type,
                     archive: false
-                  });
+                  }, IMPORT_TIMEOUT_MS);
                   const res: any = await asyncInvoke("get_media_details_db", { mediaId });
                   if (res) {
-                      setData(res);
+                      applyData(res);
                       logger.ipcSuccess(`Metadata Refreshed from TMDB for '${data.title}'.`);
                   }
                   toast.success("Data Refreshed Successfully");
@@ -440,7 +441,8 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
                 try {
                   await invoke("mark_season_watched", { mediaId, seasonNum: activeSeason, archiveMode: false });
                   logger.ipcSuccess(`Marked Season ${activeSeason} as Watched.`);
-                  asyncInvoke("get_media_details_db", { mediaId }).then((res: any) => { if (res) setData(res); });
+                  asyncInvoke("get_media_details_db", { mediaId }).then((res: any) => { if (res) applyData(res); });
+                loadNextEpisode();
                   toast.success(`Marked Season ${activeSeason} as Watched`);
                 } catch (e: any) {
                   logger.error("Mark Season Watched Failed", e);
@@ -561,7 +563,7 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
                     await invoke("sync_season", { mediaId: data.id, seasonNum: activeSeason });
                     const res: any = await asyncInvoke("get_media_details_db", { mediaId });
                     if (res) {
-                      setData(res);
+                      applyData(res);
                       logger.ipcSuccess(`Season ${activeSeason} data refreshed for '${data.title}'.`);
                     }
                     toast.success("Data Refreshed Successfully");
@@ -585,7 +587,7 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
             </div>
           ) : (
             data.episodes?.filter((ep: any) => ep.season_num === activeSeason).map((ep: any) => {
-             return <EpisodeRow key={ep.id} ep={ep} data={data} setContextMenu={setContextMenu} processingRef={processingRef} setCompletedCountDiff={setCompletedCountDiff} />
+             return <EpisodeRow key={ep.id} ep={ep} data={data} setContextMenu={setContextMenu} processingRef={processingRef} setCompletedCountDiff={setCompletedCountDiff} onStatusChanged={loadNextEpisode} />
             })
           )}
         </div>
@@ -605,7 +607,8 @@ export default function MediaDetails({ mediaId, initialSeasonNum, onBack, refres
                 await invoke("remove_local_link", { episodeId: contextMenu.epId });
                 logger.ipcSuccess(`Local link removed from Episode ${contextMenu.epId}.`);
                 toast.success("Local link removed.");
-                asyncInvoke("get_media_details_db", { mediaId }).then((res: any) => { if (res) setData(res); });
+                asyncInvoke("get_media_details_db", { mediaId }).then((res: any) => { if (res) applyData(res); });
+                loadNextEpisode();
               } catch (e: any) {
                 logger.error("Remove Link Failed", e);
                 toast.error(`Failed to remove link: ${e}`);
@@ -656,7 +659,7 @@ const InteractiveStarRating = React.memo(({ initialRating, mediaId }: { initialR
   );
 });
 
-function EpisodeRow({ ep, data, setContextMenu, processingRef, setCompletedCountDiff }: any) {
+function EpisodeRow({ ep, data, setContextMenu, processingRef, setCompletedCountDiff, onStatusChanged }: any) {
   const stillUrl = ep.still_path ? formatImagePath(ep.still_path, "w500") : "";
   const fallbackUrl = data.backdrop_path ? formatImagePath(data.backdrop_path, "w1280") : "";
   const [localStatus, setLocalStatus] = useState(ep.status);
@@ -734,10 +737,10 @@ function EpisodeRow({ ep, data, setContextMenu, processingRef, setCompletedCount
                                                             episodeId: ep.id,
                                                             filePath: selected,
                                                             lastPosition: ep.last_position,
-                                                        });
+                                                        }).catch(err => toast.error(`VLC Launch Failed: ${err}`));
                                                     }
-                                                } catch (err) {
-                                                    toast.error("Failed to locate file.");
+                                                } catch (err: any) {
+                                                    toast.error(`Couldn't link that file. ${err?.message ?? err}`);
                                                 }
                                             }
                                         },
@@ -789,8 +792,8 @@ function EpisodeRow({ ep, data, setContextMenu, processingRef, setCompletedCount
                                   lastPosition: ep.last_position || 0,
                                 }).catch(err => toast.error(`VLC Launch Failed: ${err}`));
                               }
-                            } catch (err) {
-                              toast.error("Failed to link file.");
+                            } catch (err: any) {
+                              toast.error(`Couldn't link that file. ${err?.message ?? err}`);
                             }
                           }}
                           className="group/tooltip relative w-12 h-12 flex items-center justify-center rounded-full bg-black/60 hover:bg-[#FF6B00] text-gray-300 hover:text-white transition-all shadow-lg cursor-pointer"
@@ -838,19 +841,22 @@ function EpisodeRow({ ep, data, setContextMenu, processingRef, setCompletedCount
                         const isCompleting = localStatus !== 'Completed';
                         setLocalStatus(isCompleting ? 'Completed' : 'Unwatched');
                         if (!isCompleting) setLocalLastPosition(0);
-                        setCompletedCountDiff((prev: number) => prev + (isCompleting ? 1 : -1));
+                        // Specials aren't part of the show's total.
+                        const countChange = ep.season_num > 0 ? (isCompleting ? 1 : -1) : 0;
+                        setCompletedCountDiff((prev: number) => prev + countChange);
 
                         logger.ipcSend("toggle_episode_status", `Episode ${ep.id}`);
                         try {
                           await invoke("toggle_episode_status", { episodeId: ep.id });
                           logger.ipcSuccess(`Episode status toggled.`);
+                          onStatusChanged();
                         } catch (err: any) {
                           logger.error("Episode Toggle Failed", err);
                           toast.error(`Failed to update status: ${err}`);
                           // Revert on error
                           setLocalStatus(ep.status);
                           setLocalLastPosition(ep.last_position);
-                          setCompletedCountDiff((prev: number) => prev - (isCompleting ? 1 : -1));
+                          setCompletedCountDiff((prev: number) => prev - countChange);
                         } finally {
                           processingRef.current.delete(ep.id);
                         }
@@ -891,8 +897,8 @@ function EpisodeRow({ ep, data, setContextMenu, processingRef, setCompletedCount
                                     lastPosition: localLastPosition || 0,
                                   }).catch(err => toast.error(`VLC Launch Failed: ${err}`));
                                 }
-                              } catch (err) {
-                                toast.error("Failed to link file.");
+                              } catch (err: any) {
+                                toast.error(`Couldn't link that file. ${err?.message ?? err}`);
                               }
                             }
                           }}

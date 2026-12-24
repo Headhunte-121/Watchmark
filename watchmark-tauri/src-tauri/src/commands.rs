@@ -521,6 +521,25 @@ pub fn update_local_file(episode_id: i32, new_path: String) -> Result<(), AppErr
     handle_panic(|| {
         let conn = get_db_connection()?;
         let file_size = std::fs::metadata(&new_path).map(|m| m.len()).unwrap_or(0) as i64;
+        // Store the path the way the scanner does, or the next scan treats the
+        // file as new and puts it in the Inbox.
+        let new_path = crate::scanner::normalize_path(
+            &std::fs::canonicalize(&new_path).unwrap_or_else(|_| std::path::PathBuf::from(&new_path)),
+        );
+        use rusqlite::OptionalExtension;
+        let linked_to: Option<String> = conn
+            .query_row(
+                "SELECT m.title || CASE WHEN m.type = 'TV' THEN ' S' || e.season_num || 'E' || e.ep_num ELSE '' END
+                 FROM Local_Files lf JOIN Episodes e ON e.id = lf.episode_id JOIN Media m ON m.id = e.media_id
+                 WHERE lf.file_path = ? AND lf.episode_id != ?",
+                params![new_path, episode_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(other) = linked_to {
+            return Err(AppError::Custom(format!("That file is already linked to {}.", other)));
+        }
+        conn.execute("DELETE FROM Unmatched_Files WHERE file_path = ?", params![new_path])?;
         conn.execute(
             "INSERT INTO Local_Files (episode_id, file_path, file_size) VALUES (?, ?, ?) ON CONFLICT(episode_id) DO UPDATE SET file_path=excluded.file_path, file_size=excluded.file_size",
             params![episode_id, new_path, file_size],
@@ -592,11 +611,19 @@ pub async fn validate_tmdb_key(
 #[tauri::command]
 #[tracing::instrument(level = "debug", skip(settings, state))]
 pub async fn save_settings(
-    settings: Settings,
+    mut settings: Settings,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), AppError> {
     {
         let mut current_settings = state.settings.write().unwrap();
+        // The backend keeps these up to date; the UI's copy can be older.
+        if current_settings.last_backup_timestamp > settings.last_backup_timestamp {
+            settings.last_backup_timestamp = current_settings.last_backup_timestamp;
+            settings.last_backup_status = current_settings.last_backup_status.clone();
+            settings.last_backup_error = current_settings.last_backup_error.clone();
+        }
+        settings.last_auto_sync_timestamp =
+            settings.last_auto_sync_timestamp.max(current_settings.last_auto_sync_timestamp);
         *current_settings = settings.clone();
     }
 
@@ -1881,11 +1908,11 @@ pub async fn add_to_tracker(
         Ok::<(), AppError>(())
     });
 
-    match tokio::time::timeout(std::time::Duration::from_secs(15), task).await {
+    match tokio::time::timeout(IMPORT_TIMEOUT, task).await {
         Ok(res) => res.unwrap_or(Err(AppError::Custom("Task panicked".to_string()))),
         Err(_) => {
             timeout_token.cancel();
-            tracing::warn!("[TMDB] ⏱️ add_to_tracker timed out after 15s; cooperative cancellation signaled.");
+            tracing::warn!("[TMDB] ⏱️ add_to_tracker timed out; cooperative cancellation signaled.");
             Err(AppError::Custom("Task Timed Out".to_string()))
         }
     }
@@ -1910,8 +1937,11 @@ pub async fn mark_season_watched(
 
             let mut episode_ids = Vec::new();
             {
-                // Fetch episodes to update
-                let mut stmt = tx.prepare("SELECT id FROM Episodes WHERE media_id = ? AND season_num = ? AND status != 'Completed'")?;
+                // Fetch episodes to update. Ones that haven't aired can't have been watched.
+                let mut stmt = tx.prepare(
+                    "SELECT id FROM Episodes WHERE media_id = ? AND season_num = ? AND status != 'Completed'
+                       AND (air_date IS NULL OR air_date = '' OR air_date <= date('now', 'localtime'))",
+                )?;
                 let mut rows = stmt.query(params![media_id, season_num])?;
 
                 while let Ok(Some(row)) = rows.next() {
@@ -1920,10 +1950,12 @@ pub async fn mark_season_watched(
             }
 
             // Update status and reset last_position
-            let _ = tx.execute(
-                "UPDATE Episodes SET status = 'Completed', watch_count = watch_count + 1, last_position = 0 WHERE media_id = ? AND season_num = ? AND status != 'Completed'",
-                params![media_id, season_num]
-            );
+            for ep_id in &episode_ids {
+                tx.execute(
+                    "UPDATE Episodes SET status = 'Completed', watch_count = watch_count + 1, last_position = 0 WHERE id = ?",
+                    params![ep_id],
+                )?;
+            }
 
             // Generate history entries if NOT archiving
             if !archive_mode && !episode_ids.is_empty() {
@@ -2865,6 +2897,10 @@ pub fn fetch_unmatched_files() -> Result<Vec<UnmatchedFile>, AppError> {
         Ok(files)
     })
 }
+
+/// Limit for importing a title with all its seasons and images. It only stops an
+/// import that hangs: each request to TMDB has its own, much shorter timeout.
+const IMPORT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 // ---------------------------------------------------------------------------
 // New Season badges
@@ -4707,11 +4743,11 @@ pub async fn assign_unmatched_to_tracker(
         Ok::<(), AppError>(())
     });
 
-    let result = match tokio::time::timeout(std::time::Duration::from_secs(15), task).await {
+    let result = match tokio::time::timeout(IMPORT_TIMEOUT, task).await {
         Ok(res) => res.unwrap_or(Err(AppError::Custom("Task panicked".to_string()))),
         Err(_) => {
             timeout_token.cancel();
-            tracing::warn!("[TMDB] ⏱️ assign_unmatched_to_tracker timed out after 15s; cooperative cancellation signaled.");
+            tracing::warn!("[TMDB] ⏱️ assign_unmatched_to_tracker timed out; cooperative cancellation signaled.");
             Err(AppError::Custom("Task Timed Out".to_string()))
         }
     };

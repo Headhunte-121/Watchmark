@@ -6,7 +6,7 @@ import { formatLocaleDate } from "../utils/dateFormatter";
 import { toast } from "../utils/toast";
 import { open } from "@tauri-apps/plugin-dialog";
 import { formatWindowsPath } from "../utils/pathUtils";
-import { invokeWithTimeout } from "../utils/ipc";
+import { IMPORT_TIMEOUT_MS, invokeWithTimeout } from "../utils/ipc";
 import { invoke } from "@tauri-apps/api/core";
 import { useTaskStore } from "../store/useTaskStore";
 import { useAsyncInvoke } from "../hooks/useAsyncInvoke";
@@ -173,7 +173,7 @@ export default function InboxView({ onMatch }: any) {
         tmdbId,
         mediaType,
         groupKey: selectedGroup
-      });
+      }, IMPORT_TIMEOUT_MS);
       const matchedGroup = unmatched.find(g => g.group_key === selectedGroup);
       logger.inboxSuccess(matchedGroup?.files?.length || 0, `TMDB ID: ${tmdbId}`);
       toast.success(`Successfully assigned files to tracker!`);
@@ -212,7 +212,7 @@ export default function InboxView({ onMatch }: any) {
         tmdbId: item.tmdb_id,
         mediaType: item.type,
         archive: false
-      });
+      }, IMPORT_TIMEOUT_MS);
       toast.success(`Episode data ready for ${item.title}`);
     } catch (e: any) {
       toast.error(`Failed to fetch show data: ${e}`);

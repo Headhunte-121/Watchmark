@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { logger } from "./logger";
 
+/** For commands that import a title with all its seasons. Longer than the backend's own limit. */
+export const IMPORT_TIMEOUT_MS = 16 * 60 * 1000;
+
 /**
  * A wrapper around Tauri's invoke that enforces a strict timeout.
  *
