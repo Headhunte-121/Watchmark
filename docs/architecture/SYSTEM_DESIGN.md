@@ -103,7 +103,7 @@ SQLite runs in write-ahead logging (WAL) mode, which lets reads proceed while a 
 2. starts VLC with its HTTP interface bound to `127.0.0.1` and, when resuming, a start time;
 3. records a History row for the play, joining it to the current session if the same show was played in the last 6 hours;
 4. waits on two things at once (`tokio::select!`): the process exiting, or the next poll interval. Between polls the task is idle;
-5. on each poll, reads VLC's `status.json`, filters impossible values, and updates the saved position on pause, after large jumps or every 5 minutes;
+5. on each poll, reads VLC's `status.json`, filters impossible values, and updates the saved position on pause, after large jumps or once a minute;
 6. when VLC exits, decides between Completed, Watching or a discarded play (see [Features](../FEATURES.md#playback-tracking)), updates the episode and the History row, and emits `vlc-session-ended`.
 
 VLC's console window is hidden on Windows, and a VLC crash is reported to the UI.

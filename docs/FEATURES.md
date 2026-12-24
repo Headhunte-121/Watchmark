@@ -27,8 +27,8 @@ WatchMark doesn't play video itself. It starts **VLC Media Player** and watches 
 - Before launching, WatchMark checks that the file still exists. If it has moved, you're offered a **Locate** button to point at the new location.
 
 **While you watch**
-- WatchMark polls VLC every 5 seconds (more often for the first few seconds, and briefly after you skip around).
-- Your position is saved when you pause, after a jump of more than 30 seconds, and every 5 minutes of continuous playback, not on every poll.
+- WatchMark checks VLC once a second (more often while VLC is starting, and briefly after you skip around).
+- Your position is saved when you pause, after a jump of more than 30 seconds, and once a minute during playback, not on every check.
 - If VLC reports a file length that differs from TMDB's runtime by more than 2 minutes, the episode's runtime is corrected from the file.
 
 **When a session ends**
