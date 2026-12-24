@@ -12,7 +12,8 @@ This document provides a public overview of completed milestones and upcoming fe
 | **v1.1.0** | Filesystem Scanner & Storage Safety | ✅ Completed | Shipped |
 | **v1.2.0** | Spotlight Recommendation & Timeline Virtualization | ✅ Completed | Shipped |
 | **v1.2.1** | Watch History Overhaul & Stability Patch | ✅ Completed | Shipped |
-| **v1.2.2** | Playback, Connectivity & Library Fixes | 🚀 Current Stable | Shipped |
+| **v1.2.2** | Playback, Connectivity & Library Fixes | ✅ Completed | Shipped |
+| **v1.2.3** | History Calendar & Reliability | 🚀 Current Stable | Shipped |
 | **v1.3.0** | Library Intelligence & Deep Metadata | 🔨 In Active Development | Q4 2026 |
 | **v1.4.0** | VLC Controls Pro & Background Automation | 📋 Planned | Q1 2027 |
 | **v1.5.0** | Viewing Analytics & Data Portability | 📋 Planned | Q2 2027 |
@@ -52,13 +53,21 @@ This document provides a public overview of completed milestones and upcoming fe
 * **Playback Tracking Fix:** Completion of VLC plays is recorded in History again.
 * **Verified Backups:** SHA-256 checksum files for every backup, verified on restore, with a configurable retention limit (default 5).
 
-### ✅ v1.2.2 — Playback, Connectivity & Library Fixes (Current Release)
+### ✅ v1.2.2 — Playback, Connectivity & Library Fixes
 * **Instant episode switching:** Pressing Play while another episode is playing switches cleanly, with no false "VLC Authentication Error", and Play responds immediately.
 * **Restricted networks:** Detects when TMDB is blocked (for example by Jio) and suggests Cloudflare WARP or 1.1.1.1 DNS; background updates pause and resume automatically.
 * **New Season badges** on posters and season tabs for 30 days after a premiere.
 * **Full library:** Every title loads (not just the first 50), with a new **Recently Matched** sort and **New files** tag.
 * **Working season refresh and In Library badges.**
 * **Hardening:** File access limited to the app's data and scanned folders, graceful shutdown from the tray, real cancellation on timeouts, and a test suite isolated from user data.
+
+### ✅ v1.2.3 — History Calendar & Reliability (Current Release)
+* **History calendar and search:** A month of posters beside the timeline, jumping to any day, and search across everything you've watched.
+* **New episode tags:** Posters show how many new episodes are ready to play and how many have aired without a file.
+* **Inbox that remembers:** Removed titles stay removed until restored.
+* **Startup scan:** A dedicated folder is scanned every time WatchMark starts.
+* **Reliable tracking:** Episodes count as watched as soon as they end, and closing WatchMark during playback keeps your place.
+* **Better matching:** Files go to the best-fitting title, and long shows import completely.
 
 ---
 

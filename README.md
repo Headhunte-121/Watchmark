@@ -36,7 +36,7 @@ The project was also a way to learn desktop application engineering end to end: 
 
 | | |
 | :--- | :--- |
-| **Status** | Active student project. Latest release: [v1.2.2](https://github.com/Headhunte-121/Watchmark/releases/latest) |
+| **Status** | Active student project. Latest release: [v1.2.3](https://github.com/Headhunte-121/Watchmark/releases/latest) |
 | **Platform** | Windows 10 / 11 (the only platform tested) |
 | **Scope** | 49 backend commands, 18 schema migrations |
 | **License** | MIT |
@@ -239,7 +239,8 @@ There are no automated frontend or end-to-end tests yet. See [Testing](docs/test
 | v1.0 | Core architecture, SQLite storage, VLC tracking | Released |
 | v1.1 | Folder scanner, Inbox, credential storage | Released |
 | v1.2 | Dashboard spotlight, history timeline, performance fixes | Released |
-| v1.2.2 | VLC switching fix, restricted-network handling, New Season badges, full library list, "Recently Matched" sort, test fixes | Released (current) |
+| v1.2.2 | VLC switching fix, restricted-network handling, New Season badges, full library list, "Recently Matched" sort, test fixes | Released |
+| v1.2.3 | History calendar and search, new episode tags, remembered Inbox removals, startup scan, tracking and matching fixes | Released (current) |
 | v1.3 | Library filtering and sorting, cast and crew details | Planned |
 | v1.4 | VLC audio/subtitle track selection, tray mode | Planned |
 | v1.5 | Viewing statistics, import/export | Planned |

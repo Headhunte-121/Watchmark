@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-24
+
 ### Added
 * **New episode tags**: posters in the libraries and in Recently Added show how many new, unwatched episodes a title has. A solid green tag (**3 new episodes**) means they're matched to files and ready to play; an outlined tag (**2 aired, no file**) means they've aired but aren't matched to a file yet. An episode counts until you watch it, or for 30 days. This replaces the **New files** tag, which disappeared after 24 hours.
 * **Removed titles stay removed**: titles you remove from the Inbox, one at a time or with **Clear Inbox**, no longer come back on the next scan, and neither do new files for them. The new **Removed** button in the Inbox lists them so you can restore one or all.
@@ -25,6 +27,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Removing a title from the Inbox could be lost if you closed WatchMark within 5 seconds. It's now saved straight away, and **Undo** restores it.
 * Finishing an episode and briefly reopening it made History show it as barely started. It now shows as watched.
 * Returning to History from a title took you back to the top instead of where you were.
+* **Finished episodes weren't marked as watched until you closed VLC.** WatchMark now notices when an episode reaches its end, even if the VLC window stays open.
+* **Closing WatchMark while VLC was playing lost your place.** Your progress is now saved first.
+* Opening an episode for a moment left it marked as "Watching" and could overwrite your saved position. A session too short to count now changes nothing.
+* **Long shows could stop importing part-way** with "Task Timed Out", because everything had to download within 15 seconds (since 1.2.2).
+* **Files could be matched to the wrong show** when one title contains another, such as *Ted* and *Ted Lasso*. The scanner now picks the best match and compares whole words.
+* Files you linked by hand could come back in the Inbox after a scan. Linking a file that already belongs to another episode now says which one.
+* The round **Back** arrow on show pages did nothing.
+* **Mark Season Watched** also marked episodes that haven't aired yet.
+* On show pages, the watched count drifted after marking episodes and included specials, **Play Next** kept offering an episode you had just marked as watched, and the season tab jumped back whenever VLC closed.
+* Changed air dates weren't picked up for episodes that already had one. Dates you edited yourself are still kept.
+* The background show update forgot that it had run, so it checked every show at every start, and it could undo settings you changed while it was running.
+* Search could show the results of an earlier search, and kept retrying in a loop when loading more results failed.
+* Running a scan from Settings could undo other changes you hadn't saved yet.
+* Closing WatchMark while it was minimised lost its window size and position.
+* The tray's **Resume Last Show** replayed the last episode even if you had finished it. It now continues with the next one, and tells you if it can't.
+* The tray's **Check for Updates** always said you were up to date. It now shows your version and opens the latest release.
 * WatchMark could rarely hit a "database is locked" error while opening its database.
 
 ## [1.2.2] - 2026-12-15

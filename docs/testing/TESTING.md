@@ -12,7 +12,7 @@ cd watchmark-tauri/src-tauri
 cargo test
 ```
 
-Test builds use a temporary data folder and a separate credential entry, so running the tests never touches your real library. All 90 pass as of v1.2.2.
+Test builds use a temporary data folder and a separate credential entry, so running the tests never touches your real library. All 90 pass as of v1.2.3.
 
 | Test module | Tests | Covers |
 | :--- | :---: | :--- |
@@ -84,6 +84,18 @@ Run these on a Windows machine with VLC installed before a release.
 | :--- | :--- | :--- |
 | Idle GPU | Leave the Dashboard idle with animations on; check Task Manager | GPU usage stays near 0% |
 | Render error | Force an error in one view (development build only) | That view shows a recovery panel; the sidebar still works; the error is in `WatchMark.log` |
+
+## Verified for v1.2.3
+
+These were checked for the v1.2.3 release, in a separate copy of the app with a copy of a real library (46 shows, 1,069 history rows):
+- All 90 Rust tests pass, repeatedly.
+- With real VLC: an episode that ends is marked as watched while VLC stays open; starting another closes the old window; one closed after a few seconds leaves its previous status and position; closing WatchMark during playback saves the position, also while minimised.
+- The matcher finds the right title for all 617 real files whose name it can read, and none of the wrong ones.
+- A 39-season show imports completely in 19 seconds; a changed air date is updated and a hand-edited one is kept.
+- History calendar totals match the timeline on all 90 days with history; jumping, search, filters, removal with Undo, and returning from a title.
+- Inbox removal survives rescans and new files, and can be undone or restored.
+
+Not checked: the tray's Resume Last Show and Check for Updates items, which can't be clicked by the test setup.
 
 ## Verified for v1.2.2
 

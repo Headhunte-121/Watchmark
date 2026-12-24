@@ -31,11 +31,13 @@ WatchMark doesn't play video itself. It starts **VLC Media Player** and watches 
 - Your position is saved when you pause, after a jump of more than 30 seconds, and every 5 minutes of continuous playback, not on every poll.
 - If VLC reports a file length that differs from TMDB's runtime by more than 2 minutes, the episode's runtime is corrected from the file.
 
-**When you close VLC**
+**When a session ends**
 
 | What happened | Result |
 | :--- | :--- |
 | You watched at least 90% (for clips under 5 minutes: all but the last 30 seconds) | Episode marked **Completed**, watch count increased, resume position reset |
+| The file reached its end but VLC is still open | Saved right away, without waiting for VLC to close |
+| You closed WatchMark while VLC was playing | Progress up to then is saved |
 | You stopped earlier but watched at least 5% (or 10 seconds for short clips) | Episode marked **Watching**, position saved for resume |
 | You watched less than that | Treated as an accidental launch: the play is discarded and any earlier progress is kept |
 | You skipped straight to the last few seconds | Counts as completed only if you'd actually reached within 1% of the end |
@@ -97,7 +99,7 @@ Plays of the same show less than 6 hours apart share a session ID, so they appea
 - Each episode shows its number, title, runtime, air date and overview. Unaired episodes are marked and can't be played.
 - Per-episode actions: play or resume, toggle watched, and (from the right-click menu) unlink the local file.
 - **Play Next** picks the earliest unwatched episode that has a local file and tells you if it had to skip a missing one.
-- **Mark season watched** marks a whole season as watched in one go and records it in your history.
+- **Mark season watched** marks every aired episode of a season as watched in one go and records it in your history.
 - **Remove show** deletes the show and its history (you're told how many history entries will go first). Your video files are never touched.
 
 ---
@@ -116,7 +118,7 @@ Choose a folder in Settings (or press `Ctrl+Shift+S`) and WatchMark scans it in 
 **How files are matched**
 - Release-group tags, resolution, codec and other noise are stripped from file names first.
 - Recognised patterns include `S01E02`, multi-episode ranges like `S01E01-E02`, `1x02`, `Season 1 Episode 2`, bracketed anime numbering and dated episodes. Movies are matched on title and year.
-- If a parsed title doesn't exactly match a show in your library, a fuzzy match above 90% similarity is accepted.
+- The best-fitting title in your library wins: an exact match first (ignoring a year or country after the name), then one that is at least 90% similar, then one that contains the other as whole words, such as *Paris Has Fallen* for *Has Fallen*.
 - If a matched episode already has a file, the larger file wins.
 - Files that were moved or renamed are recognised by size and name, so their history is kept.
 - Files already known from earlier scans are skipped, which makes re-scans fast.
@@ -174,7 +176,7 @@ Files the scanner couldn't match are grouped by their guessed show name.
 
 ## Desktop integration
 
-- **System tray** with Scan Directory, Resume Last Show and Quit. Double-click the tray icon to bring the window back.
+- **System tray** with Scan Directory, Resume Last Show (continues the episode you stopped, or plays the next one), Check for Updates (shows your version and opens the latest release) and Quit. Double-click the tray icon to bring the window back.
 - **Global shortcuts:** `Ctrl+Shift+S` to scan and `Ctrl+Shift+H` to hide or show the window. If another app already uses a shortcut, you're told instead of the app failing.
 - **Window position and size** are restored on launch. If the saved position is on a monitor that's no longer connected, the window is centered on the main screen.
 - **Notifications** for events such as a missing file when resuming from the tray.
@@ -190,7 +192,6 @@ Files the scanner couldn't match are grouped by their guessed show name.
 
 These look like features in the UI or older docs but don't work yet:
 
-- The tray's **Check for Updates** item is a placeholder. It always reports that WatchMark is up to date.
 - Backdated "archive" imports of past viewing exist in the backend but have no button in the UI yet.
 
 These are tracked for upcoming releases. See the [roadmap](../ROADMAP.md).
