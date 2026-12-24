@@ -12,9 +12,9 @@
 
 **A local-first desktop watch tracker for people who play their own video files in VLC: it remembers where you stopped, marks episodes watched and keeps a diary of everything you've seen, with no server and no account.**
 
-<img src="docs/images/history.webp" alt="Watch history: a day-by-day timeline of episodes next to a calendar filled with the posters of what was watched each day" width="900">
-
 <img src="docs/images/library.webp" alt="Movie library: a grid of posters with release years, personal ratings and watch progress" width="900">
+
+<img src="docs/images/history.webp" alt="Watch history: a day-by-day timeline of episodes next to a calendar filled with the posters of what was watched each day" width="900">
 
 <sub>Shown with a sample library of public-domain films and Blender open movies (© Blender Foundation, CC BY). <a href="docs/images/CREDITS.md">Image credits</a></sub>
 
