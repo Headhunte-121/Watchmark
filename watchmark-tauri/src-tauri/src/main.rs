@@ -16,6 +16,7 @@ mod filesystem_guard;
 mod hash;
 mod logging;
 mod models;
+mod play_meter;
 pub mod network;
 mod sanitizer;
 mod scanner;

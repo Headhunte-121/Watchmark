@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 use crate::db::get_db_connection;
 use crate::error::AppError;
 use crate::network::NETWORK_MANAGER;
+use crate::play_meter::{PlayMeter, PlayState};
 use rand::distributions::Alphanumeric;
 use rand::Rng;
 use std::net::TcpListener;
@@ -80,6 +81,14 @@ pub struct EpisodeBefore {
 /// How long a new VLC gets to bring up its HTTP interface. Cold starts on a
 /// slow disk can take several seconds.
 const VLC_STARTUP_GRACE: Duration = Duration::from_secs(15);
+/// How often VLC is asked what it's doing. Pauses and jumps are measured this
+/// precisely.
+const POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// Longest time between saves while playing, so a crash loses little.
+const SAVE_INTERVAL: Duration = Duration::from_secs(60);
+/// VLC can be busy for a moment, for example on a slow drive. After this long
+/// without an answer it's considered gone.
+const VLC_SILENCE_LIMIT: Duration = Duration::from_secs(15);
 /// Lines of VLC's own log kept for diagnostics.
 const VLC_LOG_TAIL: usize = 40;
 
@@ -254,6 +263,10 @@ pub struct VlcStatus {
     pub length: Option<f64>,
     pub time: Option<f64>,
     pub state: Option<String>,
+    /// 0 to 1, more precise than `time`, which is in whole seconds.
+    pub position: Option<f64>,
+    /// Playback speed, 1 is normal.
+    pub rate: Option<f64>,
 }
 
 pub async fn get_vlc_status(endpoint: &VlcEndpoint) -> Option<VlcStatus> {
@@ -277,8 +290,7 @@ pub async fn vlc_heartbeat(
     endpoint: VlcEndpoint,
     vlc_log: Arc<Mutex<VecDeque<String>>>,
     episode_id: i32,
-    session_id: String,
-    start_dt_str: String,
+    history_id: i64,
     before: EpisodeBefore,
     app_handle: AppHandle,
 ) {
@@ -291,12 +303,14 @@ pub async fn vlc_heartbeat(
     let mut last_time_seconds: f64 = 0.0;
     let mut pause_count: i32 = 0;
     let mut was_paused: bool = false;
-    let mut consecutive_failures: i32 = 0;
+    let mut last_answer = std::time::Instant::now();
 
     // Session Snapshot for frontend sync
     // Not actually used by frontend yet but maintains state
     let mut session_snapshot_time: f64 = 0.0;
     let mut last_length: f64 = 0.0;
+    let mut meter = PlayMeter::default();
+    let mut last_length_check: Option<std::time::Instant> = None;
 
     // Track state for throttling writes
     let mut last_written_time_seconds: f64 = 0.0;
@@ -335,7 +349,7 @@ pub async fn vlc_heartbeat(
         } else if in_high_res_mode {
             Duration::from_millis(500)
         } else {
-            Duration::from_secs(5)
+            POLL_INTERVAL
         };
 
         if in_high_res_mode && std::time::Instant::now() > high_res_end_time {
@@ -354,7 +368,7 @@ pub async fn vlc_heartbeat(
                     }
                     ever_connected = true;
                     is_initial_probe = false;
-                    consecutive_failures = 0;
+                    last_answer = std::time::Instant::now();
 
                     let length = status.length.unwrap_or(0.0);
                     let raw_time = status.time;
@@ -386,12 +400,27 @@ pub async fn vlc_heartbeat(
 
                     session_snapshot_time = time;
 
+                    let precise_time = match status.position {
+                        Some(p) if length > 0.0 && (0.0..=1.0).contains(&p) => p * length,
+                        _ => time,
+                    };
+                    meter.sample(
+                        PlayState::from_vlc(&current_state_str),
+                        precise_time,
+                        status.rate.unwrap_or(1.0),
+                        length,
+                    );
+
                     // Sync with frontend state
                     if let Ok(mut live_time) = app_handle.state::<crate::commands::AppState>().live_playback_time.write() {
                         *live_time = session_snapshot_time;
                     }
 
-                    if length > 0.0 && !has_overridden_runtime {
+                    // VLC can correct the length while it reads the file, so look a
+                    // few seconds apart.
+                    let length_check_due = last_length_check.map_or(true, |t| t.elapsed() >= Duration::from_secs(5));
+                    if length > 0.0 && !has_overridden_runtime && length_check_due {
+                        last_length_check = Some(std::time::Instant::now());
                         length_averaging_buffer.push(length);
 
                         if length_averaging_buffer.len() >= 3 {
@@ -478,7 +507,7 @@ pub async fn vlc_heartbeat(
                         let mut newly_paused = false;
 
                         let time_jumped = (clamped_time - last_written_time_seconds).abs() > 30.0;
-                        let time_to_flush = last_flush_time.elapsed() >= Duration::from_secs(300);
+                        let time_to_flush = last_flush_time.elapsed() >= SAVE_INTERVAL;
 
                         let state_changed = is_paused != was_paused;
                         let lockout_active = stable_state_time.elapsed() < std::time::Duration::from_millis(1000);
@@ -501,15 +530,18 @@ pub async fn vlc_heartbeat(
                             last_written_time_seconds = clamped_time;
                             last_flush_time = std::time::Instant::now();
 
-                            if let Ok(conn) = get_db_connection() {
+                            if let Ok(mut conn) = get_db_connection() {
                                 let _ = conn.execute(
                                     "UPDATE Episodes SET last_position=? WHERE id=?",
                                     params![last_time_seconds as i32, episode_id],
                                 );
                                 let _ = conn.execute(
-                                    "UPDATE History SET completion_ratio=?, pause_count=? WHERE episode_id=? AND start_time=? AND session_id=?",
-                                    params![high_water_mark, pause_count, episode_id, start_dt_str, session_id],
+                                    "UPDATE History SET completion_ratio=?, pause_count=? WHERE id=?",
+                                    params![high_water_mark, pause_count, history_id],
                                 );
+                                if let Err(e) = meter.save(&mut conn, history_id) {
+                                    tracing::warn!("[VLC] Couldn't save the measurements of play {}: {}", history_id, e);
+                                }
                             }
                         }
 
@@ -520,10 +552,9 @@ pub async fn vlc_heartbeat(
                         }
                     }
                 } else if ever_connected {
-                    consecutive_failures += 1;
-                    if consecutive_failures >= 3 {
+                    if last_answer.elapsed() >= VLC_SILENCE_LIMIT {
                         // Assume VLC has crashed or disconnected
-                        tracing::warn!("[VLC] ⚠️ Heartbeat missed 3 times. Assuming disconnect.");
+                        tracing::warn!("[VLC] ⚠️ No answer from VLC for {}s. Assuming disconnect.", VLC_SILENCE_LIMIT.as_secs());
                         break;
                     }
                 } else if !is_initial_probe && !warned_untracked {
@@ -568,9 +599,13 @@ pub async fn vlc_heartbeat(
         }
     }
 
-    let end_dt_str = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    meter.finish();
 
-    if let Ok(conn) = get_db_connection() {
+    if let Ok(mut conn) = get_db_connection() {
+        if let Err(e) = meter.save(&mut conn, history_id) {
+            tracing::warn!("[VLC] Couldn't save the measurements of play {}: {}", history_id, e);
+        }
+
         // Retrieve final runtime in case it wasn't fetched earlier or was updated
         let mut final_runtime_minutes = stored_runtime_minutes;
         if final_runtime_minutes == 0.0 {
@@ -633,8 +668,8 @@ pub async fn vlc_heartbeat(
                 params![episode_id],
             );
             let _ = conn.execute(
-                "UPDATE History SET completion_ratio=1.0, end_time=? WHERE episode_id=? AND start_time=? AND session_id=?",
-                params![end_dt_str, episode_id, start_dt_str, session_id],
+                "UPDATE History SET completion_ratio=1.0, pause_count=? WHERE id=?",
+                params![pause_count, history_id],
             );
             emitted_status = "Completed".to_string();
         } else if is_engaged && last_time_seconds > 1.0 {
@@ -648,8 +683,8 @@ pub async fn vlc_heartbeat(
                 params![last_time_seconds as i32, episode_id],
             );
             let _ = conn.execute(
-                "UPDATE History SET completion_ratio=?, end_time=? WHERE episode_id=? AND start_time=? AND session_id=?",
-                params![high_water_mark, end_dt_str, episode_id, start_dt_str, session_id],
+                "UPDATE History SET completion_ratio=?, pause_count=? WHERE id=?",
+                params![high_water_mark, pause_count, history_id],
             );
             emitted_status = "Watching".to_string();
         } else {
@@ -681,11 +716,16 @@ pub async fn vlc_heartbeat(
             // In both Oops guard and Zero-Second Reset, the session history row must be deleted
             // to keep the History table clean.
             let _ = conn.execute(
-                "DELETE FROM History WHERE episode_id=? AND start_time=? AND session_id=?",
-                params![episode_id, start_dt_str, session_id],
+                "DELETE FROM History WHERE id=?",
+                params![history_id],
             );
 
             emitted_status = "Ignored".to_string();
+        }
+
+        // The dashboard may have cached its totals while this was playing.
+        if let Ok(mut cache) = app_handle.state::<crate::commands::AppState>().stats_cache.write() {
+            *cache = None;
         }
 
         // 4.16.1 The vlc-session-ended Payload
@@ -801,7 +841,7 @@ pub async fn play_episode_cmd(
             let mut session_id = uuid::Uuid::new_v4().to_string();
             let start_dt_str = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
 
-            let before = {
+            let (before, history_id) = {
                 let conn = get_db_connection()?;
 
                 let before = conn
@@ -850,17 +890,18 @@ pub async fn play_episode_cmd(
 
                 let current_timestamp = chrono::Utc::now().timestamp();
 
-                let _ = conn.execute(
+                conn.execute(
                 "INSERT INTO History (episode_id, timestamp, session_id, is_legacy, start_time, pause_count, completion_ratio)
                     VALUES (?, ?, ?, 0, ?, 0, 0.0)",
                 params![episode_id, current_timestamp, session_id, start_dt_str],
             )?;
+                let history_id = conn.last_insert_rowid();
 
                 conn.execute(
                     "UPDATE Episodes SET status='Watching' WHERE id=? AND COALESCE(status, 'Unwatched') = 'Unwatched'",
                     params![episode_id],
                 )?;
-                before
+                (before, history_id)
             }; // `conn` dropped here
 
             let proc_id = proc.id();
@@ -870,7 +911,7 @@ pub async fn play_episode_cmd(
             }
 
             tokio::spawn(async move {
-                vlc_heartbeat(&mut proc, endpoint, vlc_log, episode_id, session_id, start_dt_str, before, app_handle).await;
+                vlc_heartbeat(&mut proc, endpoint, vlc_log, episode_id, history_id, before, app_handle).await;
                 drop(open_session);
 
                 // The session can end before VLC does, for example at the end of

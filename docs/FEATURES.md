@@ -143,7 +143,11 @@ Files the scanner couldn't match are grouped by their guessed show name.
 
 ## Watch history
 
-- A timeline grouped by day, with the time watched each day. Episodes that were only marked as watched don't count towards it.
+- A timeline grouped by day. Each day, session and month shows two times:
+  - **Actual:** how long you really spent watching. Breaks of up to 10 minutes count; longer pauses, or VLC left paused in the background, don't. Plays before version 1.2.4 weren't measured, so theirs is estimated from when they started and ended.
+  - **Runtime:** the length of the episodes, as far as you played them.
+  - Episodes that were only marked as watched count towards neither.
+- Hover over an episode's times to see how much of the file you saw and how long it was paused.
 - Several episodes of the same show watched within 6 hours of each other appear as one session, with a strip of episode images in the order you watched them. Expand it to see and play each episode.
 - Each entry shows the time, its state (**Watched**, how far you got, or added from an earlier time), how often you opened it in the session, and how long after airing you watched it. If you opened an episode more than once in a session, the most complete play is shown. Things you only marked as watched take a single line.
 - **Calendar:** each day shows the poster of what you watched most. It follows the timeline as you scroll, and clicking a day jumps to it. Below it are the month's totals and most watched titles; click one to see only its history. In a narrow window it opens from the **Calendar** button.

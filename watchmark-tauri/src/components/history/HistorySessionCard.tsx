@@ -4,7 +4,7 @@ import { Check, ChevronDown, Trash2 } from "lucide-react";
 import { SafeImage } from "../ui/SafeImage";
 import { formatImagePath } from "../../utils/imageFormat";
 import type { HistoryEntry, HistoryGroup } from "./historyTypes";
-import { episodeCode, formatDuration, isMarkedOnly, plural, sessionRange, sessionStart } from "./historyFormat";
+import { ACTUAL_TIME_HINT, episodeCode, isMarkedOnly, plural, sessionRange, sessionStart, timeLabels } from "./historyFormat";
 import { HistoryEntryRow } from "./HistoryEntryRow";
 
 interface HistorySessionCardProps {
@@ -45,6 +45,7 @@ export const HistorySessionCard = memo(function HistorySessionCard({
   const strip = played.length > STRIP_SIZE ? played.slice(0, STRIP_SIZE - 1) : played;
   const hiddenCount = played.length - strip.length;
   const markedCount = group.entries.length - played.length;
+  const time = timeLabels(group.actual_seconds, group.watched_minutes);
 
   return (
     <div className="group/session relative -mx-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.04] transition-colors">
@@ -70,12 +71,15 @@ export const HistorySessionCard = memo(function HistorySessionCard({
             <span className="flex-1 min-w-0">
               <span className="flex items-baseline justify-between gap-4">
                 <span className="text-base font-bold text-white truncate">{group.show_title}</span>
-                <span className="flex-shrink-0 text-sm text-[#A0AEC0] tabular-nums">{formatDuration(group.watched_minutes)}</span>
+                <span className="flex-shrink-0 text-sm text-white tabular-nums" title={ACTUAL_TIME_HINT}>{time.actual ?? time.runtime}</span>
               </span>
-              <span className="block text-sm text-[#A0AEC0] truncate mt-0.5">
+              <span className="flex items-baseline justify-between gap-4 mt-0.5">
+              <span className="block min-w-0 text-sm text-[#A0AEC0] truncate">
                 {plural(played.length, "episode")}, {sessionRange(played)}
                 {!group.is_legacy && <span className="text-[#8E929C]">, from {sessionStart(group)}</span>}
                 {markedCount > 0 && <span className="text-[#8E929C]">, {markedCount} more marked as watched</span>}
+              </span>
+              {time.actual && <span className="flex-shrink-0 text-sm text-[#8E929C] tabular-nums">{time.runtime}</span>}
               </span>
             </span>
           )}

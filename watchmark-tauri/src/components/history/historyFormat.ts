@@ -32,6 +32,25 @@ export function formatDuration(minutes: number): string {
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
 }
 
+export const ACTUAL_TIME_HINT =
+  "Actual is the time you spent watching, including breaks of up to 10 minutes. Longer pauses don't count. For plays before version 1.2.4 it's estimated from when they started and ended. Runtime is the length of what you played.";
+
+/** The two ways to count: "3h 2m actual" and "7h 12m runtime". Null where there is nothing to say. */
+export function timeLabels(actualSeconds: number, runtimeMinutes: number) {
+  return {
+    actual: actualSeconds >= 60 ? `${formatDuration(actualSeconds / 60)} actual` : actualSeconds > 0 ? "under 1m actual" : null,
+    runtime: runtimeMinutes > 0 ? `${formatDuration(runtimeMinutes)} runtime` : null,
+  };
+}
+
+/** What was measured during a play, or null for plays from before measuring. */
+export function measuredDetails(e: Pick<HistoryEntry, "paused_seconds" | "seen_seconds" | "file_seconds">): string | null {
+  if (e.seen_seconds === null || !e.file_seconds) return null;
+  const parts = [`Saw ${formatDuration(e.seen_seconds / 60)} of ${formatDuration(e.file_seconds / 60)}`];
+  if (e.paused_seconds && e.paused_seconds >= 30) parts.push(`paused for ${formatDuration(e.paused_seconds / 60)}`);
+  return `${parts.join(", ")}.`;
+}
+
 export function formatClock(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds || 0));
   const h = Math.floor(s / 3600);

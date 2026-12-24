@@ -2,7 +2,7 @@ import { memo, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { formatImagePath } from "../../utils/imageFormat";
 import type { HistoryOverview, HistoryOverviewDay, HistoryQuery } from "./historyTypes";
-import { formatDuration, parseDateKey, plural } from "./historyFormat";
+import { ACTUAL_TIME_HINT, parseDateKey, plural, timeLabels } from "./historyFormat";
 
 interface HistoryCalendarProps {
   overview: HistoryOverview;
@@ -51,8 +51,9 @@ const WEEKDAYS = Array.from({ length: 7 }, (_, i) => {
 
 /** Totals for a set of days. Episodes only marked as watched don't count. */
 export function summarize(days: HistoryOverviewDay[], titles: HistoryOverview["titles"]) {
-  const byTitle = new Map<number, { id: number; minutes: number; plays: number; episodes: Set<number> }>();
+  const byTitle = new Map<number, { id: number; minutes: number; actual: number; plays: number; episodes: Set<number> }>();
   let minutes = 0;
+  let actual = 0;
   let daysWatched = 0;
   for (const day of days) {
     let played = false;
@@ -60,18 +61,21 @@ export function summarize(days: HistoryOverviewDay[], titles: HistoryOverview["t
       if (t.episode_ids.length === 0) continue;
       played = true;
       minutes += t.minutes;
-      const total = byTitle.get(t.media_id) ?? { id: t.media_id, minutes: 0, plays: 0, episodes: new Set<number>() };
+      actual += t.actual_seconds;
+      const total = byTitle.get(t.media_id) ?? { id: t.media_id, minutes: 0, actual: 0, plays: 0, episodes: new Set<number>() };
       total.minutes += t.minutes;
+      total.actual += t.actual_seconds;
       total.plays += t.episode_ids.length;
       t.episode_ids.forEach(id => total.episodes.add(id));
       byTitle.set(t.media_id, total);
     }
     if (played) daysWatched++;
   }
-  const top = [...byTitle.values()].sort((a, b) => b.minutes - a.minutes || b.plays - a.plays);
+  const top = [...byTitle.values()].sort((a, b) => b.actual - a.actual || b.minutes - a.minutes);
   const isMovieTitle = (id: number) => titles[id]?.media_type === "Movie";
   return {
     minutes,
+    actual,
     daysWatched,
     top,
     movies: top.filter(t => isMovieTitle(t.id)).length,
@@ -114,6 +118,8 @@ export const HistoryCalendar = memo(function HistoryCalendar({
     () => summarize(overview.days.filter(d => monthOf(d.date) === month), titles),
     [overview.days, titles, month],
   );
+
+  const totals = timeLabels(summary.actual, summary.minutes);
 
   const [year, monthNumber] = month.split("-").map(Number);
   const first = new Date(year, monthNumber - 1, 1);
@@ -161,7 +167,7 @@ export const HistoryCalendar = memo(function HistoryCalendar({
           const date = `${month}-${pad(i + 1)}`;
           const day = byDate.get(date);
           const isToday = date === today;
-          const played = (day?.titles ?? []).filter(t => t.episode_ids.length > 0).sort((a, b) => b.minutes - a.minutes);
+          const played = (day?.titles ?? []).filter(t => t.episode_ids.length > 0).sort((a, b) => b.actual_seconds - a.actual_seconds || b.minutes - a.minutes);
           const numberTone = isToday
             ? "font-bold text-[#FF8533]"
             : played.length > 0 ? "font-bold text-white"
@@ -175,10 +181,13 @@ export const HistoryCalendar = memo(function HistoryCalendar({
               </span>
             );
           }
-          const minutes = played.reduce((sum, t) => sum + t.minutes, 0);
+          const time = timeLabels(
+            played.reduce((sum, t) => sum + t.actual_seconds, 0),
+            played.reduce((sum, t) => sum + t.minutes, 0),
+          );
           const names = (played.length > 0 ? played : day.titles).map(t => titles[t.media_id]?.title).filter(Boolean);
           const heading = parseDateKey(date)?.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
-          const label = `${heading}. ${played.length > 0 ? `${formatDuration(minutes)} watched` : "Marked as watched"}: ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}`;
+          const label = `${heading}. ${played.length > 0 ? [time.actual, time.runtime].filter(Boolean).join(", ") || "Started" : "Marked as watched"}: ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}`;
           return (
             <button
               key={date}
@@ -208,7 +217,9 @@ export const HistoryCalendar = memo(function HistoryCalendar({
       <div>
       <p className="text-sm leading-relaxed text-[#A0AEC0]">
         {summary.daysWatched > 0
-          ? <><strong className="text-white">{formatDuration(summary.minutes)}</strong> watched over {plural(summary.daysWatched, "day")}: {countLabel(summary)}.</>
+          ? <span className="text-[#A0AEC0]" title={ACTUAL_TIME_HINT}>
+              {totals.actual && <><strong className="text-white">{totals.actual}</strong>, </>}{totals.runtime} over {plural(summary.daysWatched, "day")}: {countLabel(summary)}.
+            </span>
           : `Nothing watched in ${monthName}${query.search || query.media ? " that matches" : ""}.`}
       </p>
 
@@ -218,6 +229,7 @@ export const HistoryCalendar = memo(function HistoryCalendar({
           <ol>
             {summary.top.slice(0, TOP_TITLES).map(t => {
               const info = titles[t.id];
+              const time = timeLabels(t.actual, t.minutes);
               return (
                 <li key={t.id}>
                   <button
@@ -231,7 +243,10 @@ export const HistoryCalendar = memo(function HistoryCalendar({
                       <span className="block text-sm text-white truncate">{info?.title}</span>
                       <span className="block text-xs text-[#8E929C]">{info?.media_type !== "Movie" ? plural(t.episodes.size, "episode") : t.plays > 1 ? `Movie, played ${t.plays} times` : "Movie"}</span>
                     </span>
-                    <span className="flex-shrink-0 text-sm text-[#A0AEC0] tabular-nums">{formatDuration(t.minutes)}</span>
+                    <span className="flex-shrink-0 text-right tabular-nums">
+                      <span className="block text-sm text-white">{time.actual ?? time.runtime}</span>
+                      {time.actual && <span className="block text-xs text-[#8E929C]">{time.runtime}</span>}
+                    </span>
                   </button>
                 </li>
               );

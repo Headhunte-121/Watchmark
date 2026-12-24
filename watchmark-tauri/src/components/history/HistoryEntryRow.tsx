@@ -3,7 +3,7 @@ import { Check, ChevronRight, Loader2, Play, RotateCcw, Trash2 } from "lucide-re
 import { SafeImage } from "../ui/SafeImage";
 import { formatImagePath } from "../../utils/imageFormat";
 import type { HistoryEntry } from "./historyTypes";
-import { episodeCode, formatClock, isMovie, timeCapsuleLabel } from "./historyFormat";
+import { ACTUAL_TIME_HINT, episodeCode, formatClock, isMovie, measuredDetails, timeCapsuleLabel, timeLabels } from "./historyFormat";
 
 interface HistoryEntryRowProps {
   entry: HistoryEntry;
@@ -46,6 +46,7 @@ export const HistoryEntryRow = memo(function HistoryEntryRow({
 }: HistoryEntryRowProps) {
   const movie = isMovie(entry.media_type);
   const capsule = timeCapsuleLabel(entry.time_capsule);
+  const time = timeLabels(entry.actual_seconds, entry.watched_minutes);
   const canResume = !!entry.file_path && !movie && entry.resume_position > 0 && entry.watch_state === "partial";
   const playLabel = canResume ? `Resume at ${formatClock(entry.resume_position)}` : "Play in VLC";
   const thumb = entry.still_path || entry.backdrop_path || entry.poster_path;
@@ -121,6 +122,12 @@ export const HistoryEntryRow = memo(function HistoryEntryRow({
           <span className="block text-sm text-[#A0AEC0] truncate mt-0.5">{detail}</span>
           <span className="flex items-center gap-x-4 gap-y-0.5 flex-wrap text-xs mt-1.5">
             <PlayState entry={entry} />
+            {(time.actual || time.runtime) && (
+              <span className="flex gap-x-2 text-[#8E929C] tabular-nums" title={measuredDetails(entry) ?? ACTUAL_TIME_HINT}>
+                {time.actual && <span className="text-[#C5CAD3]">{time.actual}</span>}
+                {time.runtime && <span className="text-[#8E929C]">{time.runtime}</span>}
+              </span>
+            )}
             {entry.play_count > 1 && <span className="text-[#8E929C] tabular-nums">Opened {entry.play_count} times</span>}
             {capsule && !nested && (
               <span className={capsule.tone === "early" ? "text-blue-400" : capsule.tone === "premiere" ? "text-[#FF8533]" : "text-[#8E929C]"}>

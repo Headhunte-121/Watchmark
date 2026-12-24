@@ -23,8 +23,15 @@ export interface HistoryEntry {
   is_utc_fallback: boolean;
   is_legacy: boolean;
   watch_state: WatchState;
-  /** Minutes played; 0 if only marked as watched. */
+  /** Minutes of the episode played, from its runtime; 0 if only marked as watched. */
   watched_minutes: number;
+  /** Seconds spent watching, including short breaks. Estimated for plays before v1.2.4. */
+  actual_seconds: number;
+  /** Measured since v1.2.4, for the most complete play; null before. */
+  paused_seconds: number | null;
+  /** Seconds of the file seen at least once, and its real length. */
+  seen_seconds: number | null;
+  file_seconds: number | null;
   progress_percent: number;
   pause_count: number;
   /** Current resume position of the episode in seconds (not of this play). */
@@ -58,6 +65,7 @@ export interface HistoryGroup {
   start_ts: number;
   end_ts: number;
   watched_minutes: number;
+  actual_seconds: number;
   episode_count: number;
   hist_ids: number[];
   entries: HistoryEntry[];
@@ -91,7 +99,7 @@ export interface HistoryOverview {
 export interface HistoryOverviewDay {
   date: string;
   /** `episode_ids` has one item per play, so an episode can repeat. */
-  titles: { media_id: number; minutes: number; episode_ids: number[]; marked: number }[];
+  titles: { media_id: number; minutes: number; actual_seconds: number; episode_ids: number[]; marked: number }[];
 }
 
 /** View state kept in the app store so returning to the tab is instant. */

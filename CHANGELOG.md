@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+* **Actual watching time**: History and the Dashboard now show two numbers, the time you really spent watching (**actual**) and the length of the episodes you played (**runtime**). A break of up to 10 minutes counts as watching; a longer pause, or leaving VLC paused in the background, doesn't. For your existing history the actual time is estimated from when each play started and ended.
+* **Detailed measurements for every new play**: WatchMark records each part of a file you watched, with skips, rewatched scenes, pauses and playback speed. Hover over the times in History to see how much of an episode you saw and how long it was paused. These stay on your PC like the rest of your history.
+
+### Changed
+* Progress is saved every minute while you watch instead of every 5 minutes.
+
+### Fixed
+* The Dashboard's **Hours Watched** counted every play, and everything marked as watched, at full length, which could more than double the number. It now matches History.
+* The Dashboard's **Shows Tracked** showed how many titles you had completed. It now counts your shows.
+
 ## [1.2.3] - 2026-12-24
 
 ### Added

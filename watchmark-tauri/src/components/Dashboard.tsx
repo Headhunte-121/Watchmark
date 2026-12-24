@@ -55,8 +55,10 @@ interface Media {
 }
 
 interface Stats {
-  hrs_watched: string;
-  shows_completed: number;
+  /** Minutes really spent watching, and minutes of episodes played. */
+  actual_minutes: number;
+  runtime_minutes: number;
+  shows_tracked: number;
   avg_rating: number;
 }
 
@@ -819,11 +821,12 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-12">
         <div className="bg-[#1F222A]/40 backdrop-blur-md rounded-2xl p-6 border border-white/5 transition-all duration-300 hover:bg-[#1F222A]/60 shadow-xl flex flex-col items-center justify-center text-center">
           <h3 className="text-sm font-normal text-muted uppercase tracking-widest mb-2">Shows Tracked</h3>
-          <p className="text-5xl font-black text-[#FF6B00] drop-shadow-md tabular-nums">{data.stats.shows_completed}</p>
+          <p className="text-5xl font-black text-[#FF6B00] drop-shadow-md tabular-nums">{data.stats.shows_tracked}</p>
         </div>
         <div className="bg-[#1F222A]/40 backdrop-blur-md rounded-2xl p-6 border border-white/5 transition-all duration-300 hover:bg-[#1F222A]/60 shadow-xl flex flex-col items-center justify-center text-center">
           <h3 className="text-sm font-normal text-muted uppercase tracking-widest mb-2">Hours Watched</h3>
-          <p className="text-5xl font-black text-[#FF6B00] drop-shadow-md tabular-nums">{data.stats.hrs_watched}</p>
+          <p className="text-5xl font-black text-[#FF6B00] drop-shadow-md tabular-nums">{Math.round(data.stats.actual_minutes / 60).toLocaleString()}</p>
+          <p className="text-sm text-muted mt-2 tabular-nums">{Math.round(data.stats.runtime_minutes / 60).toLocaleString()} by runtime</p>
         </div>
         <div className="bg-[#1F222A]/40 backdrop-blur-md rounded-2xl p-6 border border-white/5 transition-all duration-300 hover:bg-[#1F222A]/60 shadow-xl flex flex-col items-center justify-center text-center">
           <h3 className="text-sm font-normal text-muted uppercase tracking-widest mb-2">Average Rating</h3>

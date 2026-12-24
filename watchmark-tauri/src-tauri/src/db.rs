@@ -676,6 +676,38 @@ pub fn init_db() -> Result<(), crate::error::AppError> {
         tx.commit()?;
     }
 
+    // v21: measurements of each play, taken while it runs (see play_meter.rs).
+    // Plays from before this keep NULL and are estimated when read (see
+    // ACTUAL_SECONDS_SQL in commands.rs).
+    if user_version < 21 {
+        let tx = conn.transaction()?;
+        for column in ["played_seconds", "paused_seconds", "seen_seconds", "file_seconds"] {
+            let has_column: bool = tx
+                .prepare("SELECT 1 FROM pragma_table_info('History') WHERE name = ?")?
+                .exists([column])?;
+            if !has_column {
+                tx.execute(&format!("ALTER TABLE History ADD COLUMN {column} INTEGER"), ())?;
+            }
+        }
+        // The raw record: each part played without a pause or a jump, and each
+        // pause, with its clock time, its place in the file and the speed.
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS Play_Stretches (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 history_id INTEGER NOT NULL REFERENCES History (id) ON DELETE CASCADE,
+                 kind TEXT NOT NULL,
+                 started_at INTEGER NOT NULL,
+                 ended_at INTEGER NOT NULL,
+                 from_second INTEGER NOT NULL,
+                 to_second INTEGER NOT NULL,
+                 rate REAL NOT NULL DEFAULT 1.0
+             );
+             CREATE INDEX IF NOT EXISTS idx_play_stretches_history ON Play_Stretches(history_id);",
+        )?;
+        tx.execute("PRAGMA user_version = 21", ())?;
+        tx.commit()?;
+    }
+
     Ok(())
 }
 

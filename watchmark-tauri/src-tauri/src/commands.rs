@@ -2571,13 +2571,8 @@ pub async fn get_dashboard_data(
                 )
                 .unwrap_or(0);
 
-            let hrs_watched: i32 = conn
-                .query_row(
-                    "SELECT SUM(COALESCE(Episodes.runtime, 0)) FROM Episodes JOIN History ON Episodes.id = History.episode_id",
-                    [],
-                    |r| r.get::<_, Option<i32>>(0).map(|v| v.unwrap_or(0) / 60),
-                )
-                .unwrap_or(0);
+            // Same numbers as the top of the History tab.
+            let (actual_minutes, runtime_minutes) = history_totals(&conn).unwrap_or((0, 0));
 
             let shows_completed: i32 = conn
                 .query_row(
@@ -2585,6 +2580,10 @@ pub async fn get_dashboard_data(
                     [],
                     |r| r.get(0),
                 )
+                .unwrap_or(0);
+
+            let shows_tracked: i32 = conn
+                .query_row("SELECT COUNT(*) FROM Media WHERE type = 'TV'", [], |r| r.get(0))
                 .unwrap_or(0);
 
             let avg_rating: f64 = conn
@@ -2597,8 +2596,10 @@ pub async fn get_dashboard_data(
 
             let new_stats = json!({
                 "eps_watched": eps_watched,
-                "hrs_watched": hrs_watched,
+                "actual_minutes": actual_minutes,
+                "runtime_minutes": runtime_minutes,
                 "shows_completed": shows_completed,
+                "shows_tracked": shows_tracked,
                 "avg_rating": avg_rating
             });
 
@@ -3010,6 +3011,32 @@ const HISTORY_DEFAULT_PAGE_SIZE: u32 = 40;
 const HISTORY_MAX_PAGE_SIZE: u32 = 200;
 /// Extra rows a page may read past its size to finish the session in progress.
 const HISTORY_MAX_BLOCK_EXTENSION: u32 = 500;
+/// Seconds really spent watching in play `h` of episode `e`. A break of up to
+/// 10 minutes is part of watching; a longer pause, or one that was never
+/// resumed, means VLC was left paused and doesn't count.
+///
+/// Plays since schema v21 are measured (see play_meter.rs). Older ones are
+/// estimated from the time until the play ended or, if that wasn't recorded,
+/// until the next one started. If that is more than the part of the episode that
+/// was played, plus a break where the end is known, only the part played counts.
+const ACTUAL_SECONDS_SQL: &str = "CASE
+    WHEN COALESCE(h.start_time, '') = '' OR COALESCE(h.is_legacy, 0) != 0 THEN 0
+    WHEN h.played_seconds IS NOT NULL THEN h.played_seconds + COALESCE((
+        SELECT SUM(s.ended_at - s.started_at) FROM Play_Stretches s
+        WHERE s.history_id = h.id AND s.kind = 'pause' AND s.ended_at - s.started_at <= 600), 0)
+    WHEN strftime('%s', h.end_time) - h.timestamp BETWEEN 0
+         AND COALESCE(e.runtime, 0) * 60 * COALESCE(h.completion_ratio, 0) + 600
+        THEN strftime('%s', h.end_time) - h.timestamp
+    ELSE MAX(0, MIN(
+        CAST(COALESCE(e.runtime, 0) * 60 * COALESCE(h.completion_ratio, 0) AS INTEGER),
+        COALESCE(
+            CAST(strftime('%s', h.end_time) AS INTEGER),
+            (SELECT MIN(n.timestamp) FROM History n WHERE n.timestamp > h.timestamp AND COALESCE(n.start_time, '') != ''),
+            9999999999
+        ) - h.timestamp
+    ))
+END";
+
 /// Most rows a jump to an older day loads at once.
 const HISTORY_MAX_JUMP_ROWS: u32 = 50_000;
 const HISTORY_MAX_SEARCH_WORDS: usize = 8;
@@ -3044,6 +3071,11 @@ struct HistoryRow {
     raw_backdrop_path: String,
     media_type: String,
     file_path: Option<String>,
+    actual_seconds: i64,
+    /// Only for plays measured since schema v21.
+    paused_seconds: Option<i64>,
+    seen_seconds: Option<i64>,
+    file_seconds: Option<i64>,
 }
 
 impl HistoryRow {
@@ -3077,6 +3109,10 @@ impl HistoryRow {
             file_path: row
                 .get::<_, Option<String>>(20)?
                 .filter(|p| !p.trim().is_empty()),
+            actual_seconds: row.get::<_, Option<i64>>(21)?.unwrap_or(0).max(0),
+            paused_seconds: row.get(22)?,
+            seen_seconds: row.get(23)?,
+            file_seconds: row.get(24)?,
         })
     }
 
@@ -3152,12 +3188,11 @@ struct HistoryImageConfig {
 }
 
 fn history_entry_json(
-    row: &HistoryRow,
-    hist_ids: &[i64],
-    play_count: usize,
+    episode: &MergedEpisode<'_>,
     tz: Option<chrono_tz::Tz>,
     images: &HistoryImageConfig,
 ) -> Value {
+    let row = episode.row;
     let (sanitized_air_date, is_exact, is_known) = crate::sanitizer::sanitize_date(&row.raw_air_date);
     let time_capsule = if is_known {
         calculate_gap(&sanitized_air_date, row.timestamp)
@@ -3181,8 +3216,8 @@ fn history_entry_json(
 
     json!({
         "hist_id": row.hist_id,
-        "hist_ids": hist_ids,
-        "play_count": play_count,
+        "hist_ids": episode.hist_ids,
+        "play_count": episode.hist_ids.len(),
         "timestamp": row.timestamp,
         "date_key": date_key,
         "formatted_time": formatted_time,
@@ -3190,6 +3225,10 @@ fn history_entry_json(
         "is_legacy": row.is_legacy,
         "watch_state": state,
         "watched_minutes": row.watched_minutes(),
+        "actual_seconds": episode.actual_seconds,
+        "paused_seconds": row.paused_seconds,
+        "seen_seconds": row.seen_seconds,
+        "file_seconds": row.file_seconds,
         "progress_percent": progress_percent,
         "pause_count": row.pause_count,
         "resume_position": row.resume_position,
@@ -3214,24 +3253,38 @@ fn history_entry_json(
     })
 }
 
+/// One episode in a session, with every play of it.
+struct MergedEpisode<'a> {
+    /// The most complete play, which stands for the episode.
+    row: &'a HistoryRow,
+    hist_ids: Vec<i64>,
+    /// Time spent on it over all plays.
+    actual_seconds: i64,
+}
+
 /// Merges repeat plays of the same episode within a session, newest first.
 /// Each episode is represented by its most complete play, so reopening a
 /// finished episode for a moment doesn't turn it back into a partial one.
-fn history_merge_episodes(block: &[HistoryRow]) -> Vec<(&HistoryRow, Vec<i64>)> {
-    let mut merged: Vec<(&HistoryRow, Vec<i64>)> = Vec::new();
+fn history_merge_episodes(block: &[HistoryRow]) -> Vec<MergedEpisode<'_>> {
+    let mut merged: Vec<MergedEpisode<'_>> = Vec::new();
     let mut index: HashMap<i64, usize> = HashMap::new();
     for row in block {
         match index.get(&row.episode_id) {
             Some(&i) => {
-                let (best, ids) = &mut merged[i];
-                ids.push(row.hist_id);
-                if row.play_rank() > best.play_rank() {
-                    *best = row;
+                let episode = &mut merged[i];
+                episode.hist_ids.push(row.hist_id);
+                episode.actual_seconds += row.actual_seconds;
+                if row.play_rank() > episode.row.play_rank() {
+                    episode.row = row;
                 }
             }
             None => {
                 index.insert(row.episode_id, merged.len());
-                merged.push((row, vec![row.hist_id]));
+                merged.push(MergedEpisode {
+                    row,
+                    hist_ids: vec![row.hist_id],
+                    actual_seconds: row.actual_seconds,
+                });
             }
         }
     }
@@ -3246,10 +3299,11 @@ fn history_block_json(
     images: &HistoryImageConfig,
 ) -> Value {
     let merged = history_merge_episodes(block);
-    let watched_minutes: i64 = merged.iter().map(|(row, _)| row.watched_minutes()).sum();
+    let watched_minutes: i64 = merged.iter().map(|e| e.row.watched_minutes()).sum();
+    let actual_seconds: i64 = merged.iter().map(|e| e.actual_seconds).sum();
     let entries: Vec<Value> = merged
         .iter()
-        .map(|(row, ids)| history_entry_json(row, ids, ids.len(), tz, images))
+        .map(|e| history_entry_json(e, tz, images))
         .collect();
 
     let newest = &block[0];
@@ -3267,6 +3321,7 @@ fn history_block_json(
         "start_ts": oldest.timestamp,
         "end_ts": newest.timestamp,
         "watched_minutes": watched_minutes,
+        "actual_seconds": actual_seconds,
         "episode_count": entries.len(),
         "hist_ids": all_ids,
         "entries": entries,
@@ -3316,11 +3371,12 @@ impl HistoryQuery {
 
     /// The matching plays, newest first, starting after `cursor`.
     fn to_sql(&self, cursor: Option<HistoryCursor>, limit: Option<u32>) -> (String, Vec<Box<dyn rusqlite::ToSql>>) {
-        let mut sql = String::from(
+        let mut sql = format!(
             "SELECT h.id, h.timestamp, h.session_id, h.is_legacy, h.start_time, h.pause_count, h.completion_ratio,
                     e.id, e.season_num, e.ep_num, e.title, e.still_path, e.air_date, e.runtime, e.last_position,
                     m.id, m.title, m.poster_path, m.backdrop_path, m.type,
-                    (SELECT lf.file_path FROM Local_Files lf WHERE lf.episode_id = e.id LIMIT 1)
+                    (SELECT lf.file_path FROM Local_Files lf WHERE lf.episode_id = e.id LIMIT 1),
+                    {ACTUAL_SECONDS_SQL}, h.paused_seconds, h.seen_seconds, h.file_seconds
              FROM History h
              JOIN Episodes e ON h.episode_id = e.id
              JOIN Media m ON e.media_id = m.id
@@ -3359,6 +3415,43 @@ impl HistoryQuery {
     }
 }
 
+/// Splits the plays matching `query` into sessions, newest first.
+fn for_each_history_block(
+    conn: &rusqlite::Connection,
+    query: &HistoryQuery,
+    mut on_block: impl FnMut(&[HistoryRow]),
+) -> Result<(), rusqlite::Error> {
+    let (sql, args) = query.to_sql(None, None);
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query(rusqlite::params_from_iter(args.iter().map(|a| a.as_ref())))?;
+    let mut block: Vec<HistoryRow> = Vec::new();
+    while let Some(raw) = rows.next()? {
+        let Ok(row) = HistoryRow::from_row(raw) else { continue };
+        if block.last().is_some_and(|prev| !history_should_group(prev, &row)) {
+            on_block(&block);
+            block.clear();
+        }
+        block.push(row);
+    }
+    if !block.is_empty() {
+        on_block(&block);
+    }
+    Ok(())
+}
+
+/// Minutes really watched, and minutes of episodes played, over all history.
+fn history_totals(conn: &rusqlite::Connection) -> Result<(i64, i64), rusqlite::Error> {
+    let everything = HistoryQuery { media_type: None, media_id: None, words: Vec::new() };
+    let (mut actual_seconds, mut runtime_minutes) = (0, 0);
+    for_each_history_block(conn, &everything, |block| {
+        for episode in history_merge_episodes(block) {
+            actual_seconds += episode.actual_seconds;
+            runtime_minutes += episode.row.watched_minutes();
+        }
+    })?;
+    Ok((actual_seconds / 60, runtime_minutes))
+}
+
 fn history_timezone() -> Option<chrono_tz::Tz> {
     iana_time_zone::get_timezone().ok().and_then(|name| name.parse().ok())
 }
@@ -3391,6 +3484,7 @@ pub async fn fetch_history_overview(
             #[derive(Default)]
             struct DayTitle {
                 minutes: i64,
+                actual_seconds: i64,
                 /// Episodes played, once per session.
                 episode_ids: Vec<i64>,
                 marked: u32,
@@ -3402,7 +3496,7 @@ pub async fn fetch_history_overview(
             // Newest day first, and within a day the most recently watched title first.
             let mut days: Vec<(String, Vec<(i64, DayTitle)>)> = Vec::new();
 
-            let mut add_block = |block: &[HistoryRow]| {
+            for_each_history_block(&conn, &query, |block| {
                 let newest = &block[0];
                 let date = history_localize(newest.timestamp, tz).0;
                 if days.last().map_or(true, |(d, _)| *d != date) {
@@ -3413,9 +3507,10 @@ pub async fn fetch_history_overview(
                     day.push((newest.media_id, DayTitle::default()));
                     day.len() - 1
                 });
-                for (row, _) in history_merge_episodes(block) {
+                for MergedEpisode { row, actual_seconds, .. } in history_merge_episodes(block) {
                     let title = &mut day[pos].1;
                     title.minutes += row.watched_minutes();
+                    title.actual_seconds += actual_seconds;
                     if row.watch_state() == "marked" {
                         title.marked += 1;
                     } else {
@@ -3430,23 +3525,7 @@ pub async fn fetch_history_overview(
                             .unwrap_or_else(|| newest.raw_poster_path.clone()),
                     })
                 });
-            };
-
-            let (sql, args) = query.to_sql(None, None);
-            let mut stmt = conn.prepare(&sql)?;
-            let mut rows = stmt.query(rusqlite::params_from_iter(args.iter().map(|a| a.as_ref())))?;
-            let mut block: Vec<HistoryRow> = Vec::new();
-            while let Some(raw) = rows.next()? {
-                let Ok(row) = HistoryRow::from_row(raw) else { continue };
-                if block.last().is_some_and(|prev| !history_should_group(prev, &row)) {
-                    add_block(&block);
-                    block.clear();
-                }
-                block.push(row);
-            }
-            if !block.is_empty() {
-                add_block(&block);
-            }
+            })?;
 
             let days: Vec<Value> = days
                 .into_iter()
@@ -3456,6 +3535,7 @@ pub async fn fetch_history_overview(
                         "titles": titles.into_iter().map(|(media_id, t)| json!({
                             "media_id": media_id,
                             "minutes": t.minutes,
+                            "actual_seconds": t.actual_seconds,
                             "episode_ids": t.episode_ids,
                             "marked": t.marked,
                         })).collect::<Vec<_>>(),

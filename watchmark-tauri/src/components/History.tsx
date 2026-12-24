@@ -10,7 +10,7 @@ import { toast } from "../utils/toast";
 import { HistoryEntryRow } from "./history/HistoryEntryRow";
 import { HistorySessionCard } from "./history/HistorySessionCard";
 import { HistoryCalendar, monthOf, summarize, todayKey } from "./history/HistoryCalendar";
-import { formatDayHeading, formatDuration, parseDateKey } from "./history/historyFormat";
+import { ACTUAL_TIME_HINT, formatDayHeading, formatDuration, parseDateKey, timeLabels } from "./history/historyFormat";
 import type {
   HistoryCursor,
   HistoryEntry,
@@ -540,7 +540,7 @@ export default function History({ onNavigateToMedia, searchQuery, onClearSearch,
   // ------------------------------------------------------------------ derived
 
   const sections = useMemo(() => {
-    const out: { key: string; groups: HistoryGroup[]; minutes: number }[] = [];
+    const out: { key: string; groups: HistoryGroup[]; minutes: number; actual: number }[] = [];
     for (const group of groups) {
       const entries = group.entries.filter(e => !e.hist_ids.every(id => hiddenIds.has(id)));
       if (entries.length === 0) continue;
@@ -554,13 +554,15 @@ export default function History({ onNavigateToMedia, searchQuery, onClearSearch,
               episode_count: entries.length,
               hist_ids: group.hist_ids.filter(id => !hiddenIds.has(id)),
               watched_minutes: entries.reduce((sum, e) => sum + e.watched_minutes, 0),
+              actual_seconds: entries.reduce((sum, e) => sum + e.actual_seconds, 0),
             };
       const last = out[out.length - 1];
       if (last && last.key === visible.date_key) {
         last.groups.push(visible);
         last.minutes += visible.watched_minutes;
+        last.actual += visible.actual_seconds;
       } else {
-        out.push({ key: visible.date_key, groups: [visible], minutes: visible.watched_minutes });
+        out.push({ key: visible.date_key, groups: [visible], minutes: visible.watched_minutes, actual: visible.actual_seconds });
       }
     }
     return out;
@@ -640,9 +642,13 @@ export default function History({ onNavigateToMedia, searchQuery, onClearSearch,
         <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 mb-8">
           <div>
             <h1 className="text-4xl font-extrabold tracking-tight">Watch history</h1>
-            <p className="text-[#A0AEC0] mt-1 min-h-[1.5rem]">
-              {allTime && firstDay && allTime.daysWatched > 0 &&
-                `${allTime.minutes >= 6000 ? `${Math.round(allTime.minutes / 60).toLocaleString()} hours` : formatDuration(allTime.minutes)} watched since ${parseDateKey(firstDay)?.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}`}
+            <p className="text-[#A0AEC0] mt-1 min-h-[1.5rem]" title={ACTUAL_TIME_HINT}>
+              {allTime && firstDay && allTime.daysWatched > 0 && (
+                <>
+                  {allTime.actual > 0 && <><strong className="text-white">{formatTotal(allTime.actual / 60)} actual</strong>, </>}
+                  {formatTotal(allTime.minutes)} runtime since {parseDateKey(firstDay)?.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}
+                </>
+              )}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -741,9 +747,7 @@ export default function History({ onNavigateToMedia, searchQuery, onClearSearch,
                   {/* Sticks directly under the 64px (h-16) app header; opaque so rows never show through. */}
                   <div className="sticky top-16 z-30 -mx-3 px-3 pt-4 pb-2.5 mb-1 bg-[#0D0F14] flex items-baseline justify-between gap-4">
                     <h2 tabIndex={-1} className="text-xl font-bold tracking-tight text-white focus:outline-none">{formatDayHeading(section.key)}</h2>
-                    {section.minutes > 0 && (
-                      <span className="text-sm text-[#A0AEC0] tabular-nums whitespace-nowrap">{formatDuration(section.minutes)} watched</span>
-                    )}
+                    <DayTime actual={section.actual} minutes={section.minutes} />
                   </div>
                   <ul className="flex flex-col">
                     {section.groups.map(group => (
@@ -819,6 +823,20 @@ export default function History({ onNavigateToMedia, searchQuery, onClearSearch,
         </div>
       </div>
     </div>
+  );
+}
+
+/** Large totals read better in whole hours. */
+const formatTotal = (minutes: number) =>
+  minutes >= 6000 ? `${Math.round(minutes / 60).toLocaleString()} hours` : formatDuration(minutes);
+
+function DayTime({ actual, minutes }: { actual: number; minutes: number }) {
+  const time = timeLabels(actual, minutes);
+  return (
+    <span className="flex gap-x-3 text-sm tabular-nums whitespace-nowrap" title={ACTUAL_TIME_HINT}>
+      {time.actual && <span className="text-white">{time.actual}</span>}
+      {time.runtime && <span className="text-[#8E929C]">{time.runtime}</span>}
+    </span>
   );
 }
 
