@@ -13,7 +13,8 @@ This document provides a public overview of completed milestones and upcoming fe
 | **v1.2.0** | Spotlight Recommendation & Timeline Virtualization | ✅ Completed | Shipped |
 | **v1.2.1** | Watch History Overhaul & Stability Patch | ✅ Completed | Shipped |
 | **v1.2.2** | Playback, Connectivity & Library Fixes | ✅ Completed | Shipped |
-| **v1.2.3** | History Calendar & Reliability | 🚀 Current Stable | Shipped |
+| **v1.2.3** | History Calendar & Reliability | ✅ Completed | Shipped |
+| **v1.2.4** | Actual Watching Time & Code Review Fixes | 🚀 Current Stable | Shipped |
 | **v1.3.0** | Library Intelligence & Deep Metadata | 🔨 In Active Development | Q4 2026 |
 | **v1.4.0** | VLC Controls Pro & Background Automation | 📋 Planned | Q1 2027 |
 | **v1.5.0** | Viewing Analytics & Data Portability | 📋 Planned | Q2 2027 |
@@ -61,13 +62,18 @@ This document provides a public overview of completed milestones and upcoming fe
 * **Working season refresh and In Library badges.**
 * **Hardening:** File access limited to the app's data and scanned folders, graceful shutdown from the tray, real cancellation on timeouts, and a test suite isolated from user data.
 
-### ✅ v1.2.3 — History Calendar & Reliability (Current Release)
+### ✅ v1.2.3 — History Calendar & Reliability
 * **History calendar and search:** A month of posters beside the timeline, jumping to any day, and search across everything you've watched.
 * **New episode tags:** Posters show how many new episodes are ready to play and how many have aired without a file.
 * **Inbox that remembers:** Removed titles stay removed until restored.
 * **Startup scan:** A dedicated folder is scanned every time WatchMark starts.
 * **Reliable tracking:** Episodes count as watched as soon as they end, and closing WatchMark during playback keeps your place.
 * **Better matching:** Files go to the best-fitting title, and long shows import completely.
+
+### ✅ v1.2.4 — Actual Watching Time & Code Review Fixes (Current Release)
+* **Actual watching time:** Measured while you watch and shown next to runtime, in History and on the Dashboard.
+* **Settings that work:** Auto-complete Threshold, Binge Grouping, Auto-Resume and Language take effect.
+* **No silent failures:** Missing seasons, failed restores and pages that can't load are reported, with a way to try again.
 
 ---
 

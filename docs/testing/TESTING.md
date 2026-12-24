@@ -12,7 +12,7 @@ cd watchmark-tauri/src-tauri
 cargo test
 ```
 
-Test builds use a temporary data folder and a separate credential entry, so running the tests never touches your real library. All 90 pass as of v1.2.3.
+Test builds use a temporary data folder and a separate credential entry, so running the tests never touches your real library. All 90 pass as of v1.2.4.
 
 | Test module | Tests | Covers |
 | :--- | :---: | :--- |
@@ -84,6 +84,17 @@ Run these on a Windows machine with VLC installed before a release.
 | :--- | :--- | :--- |
 | Idle GPU | Leave the Dashboard idle with animations on; check Task Manager | GPU usage stays near 0% |
 | Render error | Force an error in one view (development build only) | That view shows a recovery panel; the sidebar still works; the error is in `WatchMark.log` |
+
+## Verified for v1.2.4
+
+These were checked for the v1.2.4 release, in a separate copy of the app with a copy of a real library, real VLC and TMDB:
+- All 90 Rust tests pass, repeatedly.
+- Actual watching time against a stopwatch: 23 s measured for 22.1 s, a 6 s pause exact, and jumps and double speed recorded. Breaks of up to 10 minutes count, longer or unresumed ones don't.
+- Each setting on the Playback tab changes what it says. A Spanish import has no empty descriptions.
+- A season that is made to fail is reported by number; a damaged backup and a good one are both reported correctly; a damaged `settings.json` is kept as `settings.json.broken`; a wrong TMDB key adds nothing.
+- The Dashboard and a title page that can't load offer Try again, and recover.
+
+Not checked in the running app: a firewall block, the change of day for airing episodes, a crash while saving settings, a background save that fails, and the pause state after a cancelled scan.
 
 ## Verified for v1.2.3
 
