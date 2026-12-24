@@ -168,7 +168,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.1.0] - 2026-08-15
 
 ### Added
-* **Folder scanner**: finds video files in a folder and its subfolders, and matches them to episodes from names like `S01E01`, `1x01` or `Ep 01`. Long Windows paths and `.lnk` shortcuts work too.
+* **Folder scanner**: finds video files in a folder and its subfolders, and matches them to episodes from names like `S01E01` or `Season 1 Episode 1`. Long Windows paths and `.lnk` shortcuts work too.
 * **Inbox**: files that couldn't be matched are grouped by title, so you can match a whole group at once or link files by hand.
 * **Backup and restore**: back up the database from Settings, with SHA-256 checks, automatic removal of old backups and safe restore.
 * **Database optimization** in Settings.

@@ -117,7 +117,7 @@ Choose a folder in Settings (or press `Ctrl+Shift+S`) and WatchMark scans it in 
 
 **How files are matched**
 - Release-group tags, resolution, codec and other noise are stripped from file names first.
-- Recognised patterns include `S01E02`, multi-episode ranges like `S01E01-E02`, `1x02`, `Season 1 Episode 2`, bracketed anime numbering and dated episodes. Movies are matched on title and year.
+- Recognised patterns include `S01E02`, multi-episode ranges like `S01E01-E02`, `Season 1 Episode 2`, three-digit episode numbers like `Show - 012`, and dated episodes. Movies are recognised by a year after the title, such as `Charade 1963`. Names like `1x02`, `Show - 07` and `Movie (1963)` go to the Inbox for now.
 - The best-fitting title in your library wins: an exact match first (ignoring a year or country after the name), then one that is at least 90% similar, then one that contains the other as whole words, such as *Paris Has Fallen* for *Has Fallen*.
 - If a matched episode already has a file, the larger file wins.
 - Files that were moved or renamed are recognised by size and name, so their history is kept.

@@ -68,7 +68,7 @@ The project was also a way to learn desktop application engineering end to end: 
 - A **New Season** badge on posters for 30 days after a show's next season premieres, and tags for new episodes in your library and episodes that have recently aired.
 
 ### Local files and the Inbox
-- Scans folders recursively and matches files to episodes from common naming patterns (`S01E02`, `1x02`, anime numbering, multi-episode files).
+- Scans folders recursively and matches files to episodes from common naming patterns (`S01E02`, `S01E01-E02`, `Season 1 Episode 2`, three-digit episode numbers).
 - Handles Windows long paths, `.lnk` shortcuts and symlink loops, and skips hidden and unfinished files.
 - Files it can't match go to an **Inbox**, grouped by guessed title, where you match a whole group in one click or map files to episodes by hand. Files you remove from it stay removed, and you can bring them back.
 - Can scan your chosen folder automatically each time the app starts.
@@ -224,7 +224,7 @@ There are no automated frontend or end-to-end tests yet. See [Testing](docs/test
 
 ## Privacy and security
 
-- **Your library and history never leave your PC.** The only outside service is TMDB, which receives search terms and title IDs.
+- **Your library and history never leave your PC.** TMDB receives search terms and title IDs. The app also checks its connection with Google's and Cloudflare's test pages, and loads a placeholder photo from Unsplash when a title has no artwork.
 - **VLC's interface listens on `127.0.0.1` only**, on a free port with a new 16-character password for every session.
 - **The TMDB API key is stored in Windows Credential Manager**, external requests are HTTPS-only, and values from users or TMDB are passed to SQL as bound parameters.
 - **File access is limited** (since v1.2.2): the app's image and file protocols serve only its own data folder and the folders you scan.
@@ -237,6 +237,7 @@ There are no automated frontend or end-to-end tests yet. See [Testing](docs/test
 - **Windows only.** Some code is written to compile elsewhere, but only Windows 10/11 has been built and tested.
 - **VLC only.** Tracking depends on VLC's HTTP interface; other players aren't supported.
 - **Needs TMDB.** Adding shows and refreshing metadata require a TMDB API key and a network that can reach TMDB. Some internet providers (for example Jio) block TMDB. WatchMark detects this and suggests Cloudflare WARP or 1.1.1.1 DNS, which usually fixes it. Already-added shows, history, playback and cached artwork keep working either way.
+- **File names.** Names like `Show 1x02`, `Show - 07` and `Movie (1963)` aren't recognised yet. They go to the Inbox, where you match them by hand.
 - **Older watch history.** Plays recorded before v1.2.1 have no saved progress because of a bug fixed in that release.
 
 ---
