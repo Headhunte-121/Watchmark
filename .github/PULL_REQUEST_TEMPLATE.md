@@ -11,6 +11,7 @@ Fixes #(issue)
 
 ## Verification Checklist
 - [ ] `cd watchmark-tauri/src-tauri && cargo check` passes with 0 errors.
+- [ ] `cd watchmark-tauri/src-tauri && cargo test` passes.
 - [ ] `cd watchmark-tauri && npx tsc --noEmit` passes with 0 errors.
 - [ ] `cd watchmark-tauri && npm run build` completes successfully.
 - [ ] Manual testing has been performed on desktop.

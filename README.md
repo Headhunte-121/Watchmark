@@ -12,7 +12,7 @@
 
 **A local-first desktop watch tracker for people who play their own video files in VLC: it remembers where you stopped, marks episodes watched and keeps a diary of everything you've seen, with no server and no account.**
 
-Student project by **Nikhil Gavel** · Windows · Rust + Tauri + React · 537 commits, March–November 2026
+Student project · Windows · Rust + Tauri + React · 537 commits, March–November 2026
 
 [Features](#features) • [Getting started](#getting-started) • [Architecture](#architecture) • [Measured results](#measured-results) • [How it was built](#how-it-was-built) • [Limitations](#known-limitations) • [Documentation](docs/README.md)
 
@@ -36,7 +36,7 @@ The project was also a way to learn desktop application engineering end to end: 
 
 | | |
 | :--- | :--- |
-| **Status** | Active student project. Latest release: [v1.2.1](https://github.com/Headhunte-121/Watchmark/releases/latest); 1.2.2 in progress |
+| **Status** | Active student project. Latest release: [v1.2.4](https://github.com/Headhunte-121/Watchmark/releases/latest). This branch only moves for major releases; the current code is on [`develop`](https://github.com/Headhunte-121/Watchmark/tree/develop) |
 | **Platform** | Windows 10 / 11 (the only platform tested) |
 | **Scope** | 49 backend commands, 18 schema migrations |
 | **License** | MIT |
@@ -63,8 +63,8 @@ The project was also a way to learn desktop application engineering end to end: 
 - **(1.2.2)** A **New Season** badge on posters for 30 days after a show's next season premieres.
 
 ### Local files and the Inbox
-- Scans folders recursively and matches files to episodes from common naming patterns (`S01E02`, `1x02`, anime-style release names, multi-episode files).
-- Handles Windows long paths, `.lnk` shortcuts and symlink loops, and skips hidden and partially downloaded files.
+- Scans folders recursively and matches files to episodes from common naming patterns (`S01E02`, `1x02`, anime numbering, multi-episode files).
+- Handles Windows long paths, `.lnk` shortcuts and symlink loops, and skips hidden and unfinished files.
 - Files it can't match go to an **Inbox**, grouped by guessed title, where you match a whole group in one click or map files to episodes by hand.
 
 ### Watch history
@@ -240,8 +240,10 @@ There are no automated frontend or end-to-end tests yet. See [Testing](docs/test
 | :--- | :--- | :--- |
 | v1.0 | Core architecture, SQLite storage, VLC tracking | Released |
 | v1.1 | Folder scanner, Inbox, credential storage | Released |
-| v1.2 | Dashboard spotlight, history timeline, performance fixes | Released (v1.2.1 is current) |
-| v1.2.2 | VLC switching fix, restricted-network handling, New Season badges, full library list, "Recently Matched" sort, test fixes | In progress |
+| v1.2 | Dashboard spotlight, history timeline, performance fixes | Released |
+| v1.2.2 | VLC switching fix, restricted-network handling, New Season badges, full library list, "Recently Matched" sort, test fixes | Released |
+| v1.2.3 | History calendar and search, new episode tags, remembered Inbox removals, startup scan, tracking and matching fixes | Released |
+| v1.2.4 | Actual watching time, working playback and language settings, fixes from a full code review | Released (current) |
 | v1.3 | Library filtering and sorting, cast and crew details | Planned |
 | v1.4 | VLC audio/subtitle track selection, tray mode | Planned |
 | v1.5 | Viewing statistics, import/export | Planned |

@@ -20,11 +20,11 @@ Steps to reproduce the behavior:
 A clear and concise description of what you expected to happen.
 
 **Screenshots / Logs**
-If applicable, attach screenshots or check `%LOCALAPPDATA%\WatchMark\watchmark.log` for relevant error traces.
+If applicable, attach screenshots or check `%LOCALAPPDATA%\WatchMark\WatchMark\data\WatchMark.log` for relevant error traces.
 
 **Desktop Environment:**
  - OS: [e.g. Windows 11 24H2]
- - WatchMark Version: [e.g. 1.2.0]
+ - WatchMark Version: [e.g. 1.2.4]
  - VLC Version: [e.g. 3.0.21]
 
 **Additional Context**
