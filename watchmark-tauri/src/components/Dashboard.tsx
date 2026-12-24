@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import { NewSeasonAlertBanner, NewSeasonAlert } from "./NewSeasonAlertBanner";
 import { UpcomingAiringRow, UpcomingAiring } from "./UpcomingAiringRow";
 import { NewSeasonBadge } from "./ui/NewSeasonBadge";
+import { NewEpisodeBadges } from "./ui/NewEpisodeBadges";
 
 // Types matching the Rust backend structure
 interface Episode {
@@ -49,6 +50,8 @@ interface Media {
   media_type: string;
   is_date_known: boolean;
   new_season?: number | null;
+  new_matched_eps?: number;
+  new_unmatched_eps?: number;
 }
 
 interface Stats {
@@ -779,7 +782,14 @@ export default function Dashboard({ onMediaSelect, refreshTrigger, searchQuery =
                     </button>
                   </div>
 
-                  <NewSeasonBadge season={media.new_season} className="absolute top-2 left-2 z-20" />
+                  <div className="absolute top-2 left-2 z-20 flex flex-col items-start gap-1">
+                    <NewSeasonBadge season={media.new_season} />
+                    <NewEpisodeBadges
+                      matched={media.new_matched_eps}
+                      unmatched={media.new_unmatched_eps}
+                      isMovie={media.type === "Movie"}
+                    />
+                  </div>
 
                   {/* Always-on Top-Right Star Rating pill */}
                   {media.user_rating !== null && media.user_rating > 0 && (

@@ -7,7 +7,7 @@
 
 use crate::db::get_db_connection;
 use crate::error::{handle_panic, AppError};
-use crate::models::{Media, Settings, UnmatchedFile};
+use crate::models::{IgnoredGroup, Media, Settings, UnmatchedFile};
 use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use rusqlite::params;
 use serde_json::{json, Value};
@@ -412,23 +412,69 @@ pub fn remove_local_link(episode_id: i32) -> Result<(), AppError> {
     })
 }
 
+/// Removes a title from the Inbox and remembers it, so later scans keep it
+/// (and new files of the same title) out until it's restored.
 #[tauri::command]
-#[tracing::instrument(level = "debug", skip(state))]
-pub fn ignore_unmatched_group(
-    group_key: String,
-    state: tauri::State<'_, AppState>,
-) -> Result<(), AppError> {
-    // We execute the delete in the background queue so the UI can respond immediately
-    let db_queue = state.db_queue.clone();
+#[tracing::instrument(level = "debug")]
+pub async fn ignore_unmatched_group(group_key: String) -> Result<(), AppError> {
+    tokio::task::spawn_blocking(move || {
+        handle_panic(|| {
+            get_db_connection()?.execute(
+                "UPDATE Unmatched_Files SET ignored_at = strftime('%s', 'now')
+                 WHERE group_key = ? AND ignored_at IS NULL",
+                params![group_key],
+            )?;
+            Ok(())
+        })
+    })
+    .await
+    .unwrap_or(Err(AppError::Custom("Task panicked".to_string())))
+}
 
-    db_queue.push_high_priority(move |conn| {
-        let _ = conn.execute(
-            "DELETE FROM Unmatched_Files WHERE group_key = ?",
-            params![group_key],
-        );
-    });
+/// Titles removed from the Inbox, most recently removed first.
+#[tauri::command]
+#[tracing::instrument(level = "debug")]
+pub async fn fetch_ignored_groups() -> Result<Vec<IgnoredGroup>, AppError> {
+    tokio::task::spawn_blocking(move || {
+        handle_panic(|| {
+            let conn = crate::db::get_readonly_connection()?;
+            let mut stmt = conn.prepare(
+                "SELECT COALESCE(group_key, ''), COUNT(*), MAX(ignored_at)
+                 FROM Unmatched_Files WHERE ignored_at IS NOT NULL
+                 GROUP BY 1 ORDER BY 3 DESC, 1",
+            )?;
+            let groups = stmt
+                .query_map([], |row| {
+                    Ok(IgnoredGroup {
+                        group_key: row.get(0)?,
+                        file_count: row.get(1)?,
+                        ignored_at: row.get(2)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(groups)
+        })
+    })
+    .await
+    .unwrap_or(Err(AppError::Custom("Task panicked".to_string())))
+}
 
-    Ok(())
+/// Puts a removed title back in the Inbox, or every one if `group_key` is None.
+#[tauri::command]
+#[tracing::instrument(level = "debug")]
+pub async fn restore_ignored_groups(group_key: Option<String>) -> Result<(), AppError> {
+    tokio::task::spawn_blocking(move || {
+        handle_panic(|| {
+            get_db_connection()?.execute(
+                "UPDATE Unmatched_Files SET ignored_at = NULL
+                 WHERE ignored_at IS NOT NULL AND (?1 IS NULL OR COALESCE(group_key, '') = ?1)",
+                params![group_key],
+            )?;
+            Ok(())
+        })
+    })
+    .await
+    .unwrap_or(Err(AppError::Custom("Task panicked".to_string())))
 }
 
 #[tauri::command]
@@ -2143,6 +2189,7 @@ pub async fn get_dashboard_data(
         handle_panic(std::panic::AssertUnwindSafe(|| {
             let conn = crate::db::get_readonly_connection()?;
             let new_seasons = load_new_seasons(&conn);
+            let new_episodes = load_new_episodes(&conn);
 
         // 1. Algorithmic Hero Spotlight Carousel Selection
         tracing::info!("[BACKEND] 🧠 Running intelligent multi-item Hero Carousel algorithm...");
@@ -2466,6 +2513,8 @@ pub async fn get_dashboard_data(
                 episodes: Vec::new(),
                 new_season: new_seasons.get(&row.get::<_, i32>(0)?).copied(),
                 last_linked_at: None,
+                new_matched_eps: new_episodes.get(&row.get::<_, i32>(0)?).map_or(0, |n| n.matched),
+                new_unmatched_eps: new_episodes.get(&row.get::<_, i32>(0)?).map_or(0, |n| n.unmatched),
             })
         }) {
             for m in rows.flatten() {
@@ -2583,6 +2632,7 @@ pub async fn get_library_data(
             tracing::info!("[BACKEND] 🧠 Filtering and sorting library data...");
             let conn = crate::db::get_readonly_connection()?;
             let new_seasons = load_new_seasons(&conn);
+            let new_episodes = load_new_episodes(&conn);
 
             let mut base_query = "
                 SELECT m.*,
@@ -2711,6 +2761,8 @@ pub async fn get_library_data(
                     episodes: Vec::new(),
                     new_season: new_seasons.get(&row.get::<_, i32>(0)?).copied(),
                     last_linked_at: row.get::<_, Option<i64>>(23)?,
+                    new_matched_eps: new_episodes.get(&row.get::<_, i32>(0)?).map_or(0, |n| n.matched),
+                    new_unmatched_eps: new_episodes.get(&row.get::<_, i32>(0)?).map_or(0, |n| n.unmatched),
                 });
             }
 
@@ -2731,8 +2783,11 @@ pub async fn get_library_data(
 pub fn clear_unmatched_files() -> Result<(), AppError> {
     handle_panic(|| {
         let conn = get_db_connection()?;
-        // Soft Truncation
-        conn.execute("DELETE FROM Unmatched_Files", params![])?;
+        // Remembered like single removals, so the next scan doesn't list them again.
+        conn.execute(
+            "UPDATE Unmatched_Files SET ignored_at = strftime('%s', 'now') WHERE ignored_at IS NULL",
+            params![],
+        )?;
         Ok(())
     })
 }
@@ -2748,7 +2803,7 @@ pub fn fetch_unmatched_files() -> Result<Vec<UnmatchedFile>, AppError> {
         // Lightweight exists check
         let mut paths_to_delete = Vec::new();
         {
-            let mut stmt = conn.prepare("SELECT file_path, filename, parsed_series, parsed_season, parsed_episode, group_key FROM Unmatched_Files")?;
+            let mut stmt = conn.prepare("SELECT file_path, filename, parsed_series, parsed_season, parsed_episode, group_key FROM Unmatched_Files WHERE ignored_at IS NULL")?;
             let rows = stmt.query_map([], |row| {
                 Ok(UnmatchedFile {
                     file_path: row.get(0)?,
@@ -2847,6 +2902,58 @@ pub(crate) fn load_new_seasons(conn: &rusqlite::Connection) -> HashMap<i32, u32>
         for (media_id, season) in rows.flatten() {
             out.insert(media_id, season);
         }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// New episode tags
+// ---------------------------------------------------------------------------
+
+/// How long an unwatched episode counts as "new" after it was matched to a
+/// file, or after it aired if it has no file.
+pub const NEW_EPISODE_WINDOW_DAYS: i64 = 30;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(crate) struct NewEpisodeCounts {
+    pub matched: u32,
+    pub unmatched: u32,
+}
+
+/// Per-title counts of new, unwatched episodes, keyed by media id. An episode
+/// drops out once it's watched or the window passes, whichever is first, and
+/// is never in both counts. Specials and movies only count when matched. Like
+/// the New Season badge this is cosmetic, so an error yields an empty map.
+pub(crate) fn load_new_episodes(conn: &rusqlite::Connection) -> HashMap<i32, NewEpisodeCounts> {
+    let mut out = HashMap::new();
+    let window = format!("-{} days", NEW_EPISODE_WINDOW_DAYS);
+    let Ok(mut stmt) = conn.prepare_cached(
+        "SELECT media_id, SUM(matched), SUM(1 - matched)
+         FROM (
+             SELECT e.media_id, 1 AS matched
+             FROM Local_Files lf JOIN Episodes e ON e.id = lf.episode_id
+             WHERE lf.linked_at >= CAST(strftime('%s', 'now', ?1) AS INTEGER)
+               AND COALESCE(e.status, '') != 'Completed'
+             UNION ALL
+             SELECT e.media_id, 0
+             FROM Episodes e JOIN Media m ON m.id = e.media_id
+             WHERE m.type = 'TV' AND e.season_num > 0
+               AND COALESCE(e.status, '') != 'Completed'
+               AND e.air_date <= date('now', 'localtime')
+               AND e.air_date >= date('now', 'localtime', ?1)
+               AND NOT EXISTS (SELECT 1 FROM Local_Files lf WHERE lf.episode_id = e.id)
+         )
+         GROUP BY media_id",
+    ) else {
+        return out;
+    };
+    if let Ok(rows) = stmt.query_map(params![window], |row| {
+        Ok((
+            row.get::<_, i32>(0)?,
+            NewEpisodeCounts { matched: row.get(1)?, unmatched: row.get(2)? },
+        ))
+    }) {
+        out.extend(rows.flatten());
     }
     out
 }

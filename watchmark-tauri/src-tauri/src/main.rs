@@ -835,6 +835,8 @@ fn main() {
             commands::play_next_episode_cmd,
             commands::clear_unmatched_files,
             commands::ignore_unmatched_group,
+            commands::fetch_ignored_groups,
+            commands::restore_ignored_groups,
             commands::fetch_unmatched_files,
             commands::fetch_history,
             commands::delete_history_entries,

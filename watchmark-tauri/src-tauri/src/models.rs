@@ -199,6 +199,13 @@ pub struct Media {
     /// linked before schema v19.
     #[serde(default)]
     pub last_linked_at: Option<i64>,
+    /// Unwatched episodes linked to a file within `NEW_EPISODE_WINDOW_DAYS`.
+    #[serde(default)]
+    pub new_matched_eps: u32,
+    /// Unwatched episodes that aired within `NEW_EPISODE_WINDOW_DAYS` and have
+    /// no local file yet (TV only).
+    #[serde(default)]
+    pub new_unmatched_eps: u32,
 }
 
 #[allow(dead_code)]
@@ -319,6 +326,15 @@ pub struct UnmatchedFile {
     pub group_key: String,
 }
 
+/// A title the user removed from the Inbox. Scans keep it hidden until it's
+/// restored.
+#[derive(Serialize, Deserialize, Debug)]
+pub struct IgnoredGroup {
+    pub group_key: String,
+    pub file_count: u32,
+    pub ignored_at: i64,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Settings {
     pub vlc_path: String,
@@ -343,6 +359,10 @@ pub struct Settings {
     pub auto_resume: bool,
     #[serde(default = "default_auto_scan_on_boot")]
     pub auto_scan_on_boot: bool,
+    /// Folder scanned at startup when `auto_scan_on_boot` is on. Empty means
+    /// "use the last scanned folder".
+    #[serde(default = "default_empty_string")]
+    pub auto_scan_path: String,
     #[serde(default = "default_logging_level")]
     pub global_log_level: String,
     #[serde(default = "default_module_logs")]
@@ -457,6 +477,7 @@ impl Default for Settings {
             binge_grouping_hours: default_binge_grouping_hours(),
             auto_resume: default_auto_resume(),
             auto_scan_on_boot: default_auto_scan_on_boot(),
+            auto_scan_path: default_empty_string(),
             global_log_level: default_logging_level(),
             module_logs: default_module_logs(),
             last_backup_timestamp: default_last_backup_timestamp(),

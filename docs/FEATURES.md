@@ -72,7 +72,8 @@ Plays of the same show less than 6 hours apart share a session ID, so they appea
 
 **Browsing the library**
 - The TV and movie libraries show every title, with search and filters across all of them.
-- Sort by recently added, last watched, title, release year, your rating, TMDB rating or **Recently Matched**, which puts the titles whose files you linked most recently first. Titles with files linked in the last 24 hours carry a **New files** tag.
+- Sort by recently added, last watched, title, release year, your rating, TMDB rating or **Recently Matched**, which puts the titles whose files you linked most recently first.
+- **New episode tags** on posters count new, unwatched episodes: solid green for episodes matched to a file, outlined for ones that have aired but have no file yet. An episode counts until it's watched, or for 30 days after it was matched (or aired). Specials count only once matched.
 
 ---
 
@@ -122,6 +123,8 @@ Choose a folder in Settings (or press `Ctrl+Shift+S`) and WatchMark scans it in 
 
 When a scan finishes, a summary shows how many files were matched automatically and how many went to the Inbox.
 
+With **Auto-Scan on Boot** on, WatchMark scans the **Auto-Scan Folder** a few seconds after every start and shows the summary only if it found something.
+
 ---
 
 ## The Inbox
@@ -130,6 +133,7 @@ Files the scanner couldn't match are grouped by their guessed show name.
 
 - **One-click match:** search TMDB for the group and assign it; each file is linked to the episode its name suggests. Files that can't be placed stay in the Inbox.
 - **Manual mode:** pick a target show, then set the season and episode for each file yourself.
+- **Remove a title** (or **Clear Inbox**) to hide it. Scans remember it and skip it, including new files with the same title, until you restore it from the **Removed** list.
 - **Ignore** a group (with a 5-second undo) or **Clear Inbox**. Ignoring only removes entries from the Inbox; your files are not touched.
 - Entries whose files have been deleted are pruned automatically, unless the whole drive is missing (for example an unplugged USB drive).
 

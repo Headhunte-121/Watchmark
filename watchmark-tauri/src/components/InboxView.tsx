@@ -12,6 +12,7 @@ import { useTaskStore } from "../store/useTaskStore";
 import { useAsyncInvoke } from "../hooks/useAsyncInvoke";
 import { logger } from "../utils/logger";
 import { SafeImage } from "./ui/SafeImage";
+import { RemovedTitlesModal, type IgnoredGroup } from "./RemovedTitlesModal";
 import { motion, AnimatePresence } from "framer-motion";
 import { useUiStore } from "../store/uiStore";
 
@@ -22,6 +23,8 @@ export default function InboxView({ onMatch }: any) {
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [ignoredGroups, setIgnoredGroups] = useState<IgnoredGroup[]>([]);
+  const [isRemovedOpen, setIsRemovedOpen] = useState(false);
 
   // Manual Match State
   const [matchMode, setMatchMode] = useState<'1-click' | 'manual'>('1-click');
@@ -62,6 +65,7 @@ export default function InboxView({ onMatch }: any) {
     try {
       const res: any = await invoke("fetch_unmatched_files");
       setUnmatched(res);
+      setIgnoredGroups(await invoke<IgnoredGroup[]>("fetch_ignored_groups"));
     } catch (e: any) {
       if (e?.toString().includes("reading 'invoke'")) {
         console.warn("Tauri invoke missing (likely running in a browser).");
@@ -129,43 +133,36 @@ export default function InboxView({ onMatch }: any) {
     setManualInputs(initialInputs);
   };
 
+  const restoreGroups = async (groupKey: string | null) => {
+    try {
+      await invoke("restore_ignored_groups", { groupKey });
+      toast.success(groupKey === null ? "Restored all removed titles." : `Restored: ${groupKey}`);
+    } catch (e: any) {
+      logger.error("Failed to restore removed titles", e);
+      toast.error("Couldn't restore: " + e);
+    }
+    fetchUnmatched();
+  };
+
   const ignoreGroup = async (groupKey: string) => {
-    // Optimistic UI update
-    const previousUnmatched = [...unmatched];
-    setUnmatched(unmatched.filter(item => item.group_key !== groupKey));
+    setUnmatched(prev => prev.filter(item => item.group_key !== groupKey));
     if (selectedGroup === groupKey) {
         setSelectedGroup(null);
     }
 
-    let isUndone = false;
-
-    // Show toast with undo action
-    toast.success(`Ignored group: ${groupKey}`, {
-      duration: 5000,
-      action: {
-        label: 'Undo',
-        onClick: () => {
-          isUndone = true;
-          setUnmatched(previousUnmatched);
-          toast.info(`Restored group: ${groupKey}`);
-        }
-      }
-    });
-
-    // Wait 5 seconds before making the actual DB call
-    setTimeout(async () => {
-      if (!isUndone) {
-        try {
-          await asyncInvoke("ignore_unmatched_group", { groupKey });
-          logger.inboxIgnore(`Ignored group: ${groupKey}`);
-        } catch (e: any) {
-           console.error("Failed to ignore group:", e);
-           // Revert on failure
-           setUnmatched(previousUnmatched);
-           toast.error("Failed to ignore group.");
-        }
-      }
-    }, 5000);
+    try {
+      await invoke("ignore_unmatched_group", { groupKey });
+      logger.inboxIgnore(`Ignored group: ${groupKey}`);
+      toast.success(`Removed: ${groupKey}`, {
+        description: "Scans won't show it again. Restore it any time from Removed.",
+        duration: 5000,
+        action: { label: 'Undo', onClick: () => restoreGroups(groupKey) }
+      });
+    } catch (e: any) {
+      logger.error("Failed to remove group", e);
+      toast.error("Couldn't remove it: " + e);
+    }
+    fetchUnmatched();
   };
 
   const assignShow = async (tmdbId: string, mediaType: string) => {
@@ -346,17 +343,26 @@ export default function InboxView({ onMatch }: any) {
       <div className="flex justify-between items-center mb-8">
         <h1 className="text-4xl font-extrabold tracking-tight">Inbox</h1>
         <div className="flex gap-4">
+          {ignoredGroups.length > 0 && (
+            <button
+              onClick={() => setIsRemovedOpen(true)}
+              className="flex items-center gap-2 px-6 py-3 bg-white/10 hover:bg-white/20 text-white font-bold rounded-lg transition-colors"
+            >
+              Removed ({ignoredGroups.length})
+            </button>
+          )}
           <button
             onClick={async () => {
               const confirmDelete = await showConfirm(
                 "Clear Inbox",
-                "This will only remove these items from the triage list. Your actual video files will not be touched."
+                "This hides everything in the Inbox, and later scans won't show it again unless you restore it from Removed. Your actual video files will not be touched."
               );
               if (confirmDelete) {
                 logger.inboxIgnore("Entire Inbox");
                 try {
                   await invoke("clear_unmatched_files");
-                  toast.success("Inbox cleared safely.");
+                  toast.success("Inbox cleared. You can restore titles from Removed.");
+                  setSelectedGroup(null);
                   fetchUnmatched();
                 } catch (e: any) {
                   logger.error("Inbox Clear Failed", e);
@@ -408,11 +414,18 @@ export default function InboxView({ onMatch }: any) {
         </div>
       </div>
 
+      <RemovedTitlesModal
+        isOpen={isRemovedOpen}
+        onClose={() => setIsRemovedOpen(false)}
+        groups={ignoredGroups}
+        onRestore={restoreGroups}
+      />
+
       <p className="text-muted mb-8">You have {Object.keys(grouped).length} unrecognized series on your hard drive.</p>
 
       {Object.keys(grouped).length === 0 ? (
         <div className="flex items-center justify-center flex-1">
-           <p className="text-xl text-gray-500 font-bold">Inbox is empty. All files are matched!</p>
+           <p className="text-xl text-gray-500 font-bold">{ignoredGroups.length > 0 ? "Inbox is empty." : "Inbox is empty. All files are matched!"}</p>
         </div>
       ) : (
         <div className="flex flex-col lg:flex-row gap-8 flex-1 min-h-0">
@@ -451,8 +464,9 @@ export default function InboxView({ onMatch }: any) {
                     e.stopPropagation();
                     ignoreGroup(key);
                   }}
-                  className="p-2 bg-transparent hover:bg-red-600/20 text-red-500 hover:text-red-400 rounded-lg transition-colors opacity-0 group-hover:opacity-100 flex-shrink-0"
-                  title="Ignore group"
+                  className="p-2 bg-transparent hover:bg-red-600/20 text-red-500 hover:text-red-400 rounded-lg transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex-shrink-0"
+                  title="Remove from Inbox"
+                  aria-label={`Remove ${key} from Inbox`}
                 >
                   <Icon icon={X} className="w-5 h-5" />
                 </button>

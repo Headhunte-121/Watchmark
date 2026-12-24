@@ -21,6 +21,7 @@ import { Modal } from "./components/ui/Modal";
 import { ProcessingModal } from "./components/ui/ProcessingModal";
 import { OptimizationModal } from "./components/ui/OptimizationModal";
 import { logger } from "./utils/logger";
+import { runStartupScan } from "./utils/startupScan";
 import { Icon } from "./components/ui/Icon";
 
 export function cn(...inputs: ClassValue[]) {
@@ -73,6 +74,7 @@ function App() {
     logger.app("WatchMark Frontend successfully mounted.");
     initializeSettings();
     useAppStore.getState().prefetchHistory();
+    runStartupScan(() => setRefreshTrigger(prev => prev + 1));
 
     // Views scroll inside their own containers, and scroll events don't bubble,
     // so listen in the capture phase to see scrolls from any container.

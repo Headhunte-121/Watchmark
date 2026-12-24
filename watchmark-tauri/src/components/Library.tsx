@@ -3,20 +3,14 @@ import { Icon } from "./ui/Icon";
 import { formatImagePath } from "../utils/imageFormat";
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Star, Library as LibraryIcon, Film, FolderPlus } from "lucide-react";
+import { Star, Library as LibraryIcon, Film } from "lucide-react";
 import { formatLocaleDate } from "../utils/dateFormatter";
 import { useAppStore } from "../store/useAppStore";
 import { useAsyncInvoke } from "../hooks/useAsyncInvoke";
 import { SafeImage } from "./ui/SafeImage";
 import { VirtualPoster } from "./ui/VirtualPoster";
 import { NewSeasonBadge } from "./ui/NewSeasonBadge";
-
-/** How long a title keeps its "New files" tag after a file was linked to it. */
-const NEW_FILES_WINDOW_SECS = 24 * 60 * 60;
-
-/** True if a file was linked to one of this title's episodes in the last day. */
-const hasNewFiles = (item: { last_linked_at?: number | null }) =>
-  typeof item.last_linked_at === "number" && Date.now() / 1000 - item.last_linked_at < NEW_FILES_WINDOW_SECS;
+import { NewEpisodeBadges } from "./ui/NewEpisodeBadges";
 
 export default function Library({ type, onMediaSelect, refreshTrigger, searchQuery = "", onSearchQueryChange }: any) {
   const { isCinemaMode, libraryPreferences, setLibraryPreference } = useAppStore();
@@ -158,7 +152,7 @@ export default function Library({ type, onMediaSelect, refreshTrigger, searchQue
                 />
               </div>
 
-              {(item.is_unaired || item.new_season || hasNewFiles(item)) && (
+              {(item.is_unaired || item.new_season || item.new_matched_eps > 0 || item.new_unmatched_eps > 0) && (
                 <div className="absolute top-2 left-2 z-20 flex flex-col items-start gap-1">
                   {item.is_unaired && (
                     <div className="px-2 py-1 bg-blue-500/80 backdrop-blur-md rounded-md text-[10px] font-bold text-white shadow-md uppercase tracking-wider">
@@ -166,15 +160,11 @@ export default function Library({ type, onMediaSelect, refreshTrigger, searchQue
                     </div>
                   )}
                   <NewSeasonBadge season={item.new_season} />
-                  {hasNewFiles(item) && (
-                    <div
-                      className="flex items-center gap-1 px-2 py-1 bg-emerald-600/90 backdrop-blur-md rounded-md text-[10px] font-bold text-white shadow-md uppercase tracking-wider"
-                      title={`Files linked ${new Date(item.last_linked_at * 1000).toLocaleString()}`}
-                    >
-                      <FolderPlus className="w-3 h-3" aria-hidden="true" />
-                      New files
-                    </div>
-                  )}
+                  <NewEpisodeBadges
+                    matched={item.new_matched_eps}
+                    unmatched={item.new_unmatched_eps}
+                    isMovie={item.type === "Movie"}
+                  />
                 </div>
               )}
 

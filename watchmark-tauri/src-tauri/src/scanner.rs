@@ -252,6 +252,13 @@ pub fn normalize_path(path: &Path) -> String {
     s
 }
 
+/// Adds a file to the Inbox. If its title was removed from the Inbox, the file
+/// inherits that and stays hidden.
+const INSERT_UNMATCHED_SQL: &str = "INSERT OR IGNORE INTO Unmatched_Files
+        (file_path, filename, parsed_series, parsed_season, parsed_episode, group_key, ignored_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6,
+        (SELECT MAX(ignored_at) FROM Unmatched_Files WHERE group_key = ?6))";
+
 pub fn scan_directory(
     directory: &str,
     conn: &mut Connection,
@@ -287,6 +294,12 @@ pub fn scan_directory(
             }
         }
     }
+
+    // Titles removed from the Inbox: their new files are stored hidden too.
+    let ignored_groups: std::collections::HashSet<String> = tx
+        .prepare("SELECT DISTINCT group_key FROM Unmatched_Files WHERE ignored_at IS NOT NULL AND group_key IS NOT NULL")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_>>()?;
 
     // Migration cache for file renames
     let mut migration_cache: std::collections::HashMap<(i64, String, Option<String>), i32> =
@@ -799,7 +812,7 @@ pub fn scan_directory(
                             // Process in chunks of 100 for 10,000+ files low memory footprint
                             if unmatched_insert_buffer.len() >= 100 {
                                 let mut insert_stmt = tx.prepare_cached(
-                                    "INSERT OR IGNORE INTO Unmatched_Files (file_path, filename, parsed_series, parsed_season, parsed_episode, group_key) VALUES (?, ?, ?, ?, ?, ?)"
+                                    INSERT_UNMATCHED_SQL
                                 )?;
 
                                 for (path, fname, series, s_num, e_num, clean_key, group_clone) in
@@ -809,7 +822,9 @@ pub fn scan_directory(
                                         &path, &fname, &series, &s_num, &e_num, &clean_key
                                     ]);
 
-                                    if res.is_ok() && res.unwrap() > 0 {
+                                    if matches!(res, Ok(n) if n > 0)
+                && !clean_key.as_ref().is_some_and(|k| ignored_groups.contains(k))
+            {
                                         new_unmatched_count += 1;
                                         batch.push(serde_json::json!({
                                             "file_path": path,
@@ -853,7 +868,7 @@ pub fn scan_directory(
     // Flush remaining buffer
     if !unmatched_insert_buffer.is_empty() {
         let mut insert_stmt = tx.prepare_cached(
-            "INSERT OR IGNORE INTO Unmatched_Files (file_path, filename, parsed_series, parsed_season, parsed_episode, group_key) VALUES (?, ?, ?, ?, ?, ?)"
+            INSERT_UNMATCHED_SQL
         )?;
 
         for (path, fname, series, s_num, e_num, clean_key, group_clone) in
@@ -862,7 +877,9 @@ pub fn scan_directory(
             let res =
                 insert_stmt.execute(params![&path, &fname, &series, &s_num, &e_num, &clean_key]);
 
-            if res.is_ok() && res.unwrap() > 0 {
+            if matches!(res, Ok(n) if n > 0)
+                && !clean_key.as_ref().is_some_and(|k| ignored_groups.contains(k))
+            {
                 new_unmatched_count += 1;
                 batch.push(serde_json::json!({
                     "file_path": path,

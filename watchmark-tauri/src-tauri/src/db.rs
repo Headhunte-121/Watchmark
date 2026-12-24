@@ -78,33 +78,40 @@ pub fn check_db_permissions(db_path: &PathBuf) -> Result<(), crate::error::AppEr
     Ok(())
 }
 
-pub fn get_db_connection() -> Result<MutexGuard<'static, Connection>, rusqlite::Error> {
-    if let Some(conn_mutex) = DB_CONNECTION.get() {
-        Ok(conn_mutex.lock().unwrap())
-    } else {
-        // Fallback or initialization if not set (should not happen if init_db is called first)
-        let db_path = get_db_path();
+/// Opens the shared connection if it isn't open yet. Opening is serialised:
+/// SQLite can answer "database is locked" straight away, ignoring the busy
+/// timeout, when two connections switch a database to WAL mode at once.
+fn ensure_db_open() -> Result<&'static Mutex<Connection>, rusqlite::Error> {
+    static OPENING: Mutex<()> = Mutex::new(());
 
-        let conn = Connection::open_with_flags(
-            &db_path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
-                | rusqlite::OpenFlags::SQLITE_OPEN_CREATE
-                | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-        )?;
-
-        // Apply PRAGMA tuning
-        let _ = conn.pragma_update(None, "cache_size", "-2000");
-        let _ = conn.pragma_update(None, "journal_mode", "WAL");
-        let _ = conn.pragma_update(None, "synchronous", "NORMAL");
-        let _ = conn.pragma_update(None, "temp_store", "MEMORY");
-        let _ = conn.pragma_update(None, "foreign_keys", "ON");
-        let _ = conn.pragma_update(None, "busy_timeout", 5000); // Feature 1.10 busy timeout
-
-        // If another thread initialised the shared connection meanwhile, `set`
-        // fails and our extra connection is simply dropped: use the winner's.
-        let _ = DB_CONNECTION.set(Mutex::new(conn));
-        Ok(DB_CONNECTION.get().unwrap().lock().unwrap())
+    if let Some(shared) = DB_CONNECTION.get() {
+        return Ok(shared);
     }
+    let _guard = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(shared) = DB_CONNECTION.get() {
+        return Ok(shared);
+    }
+
+    let conn = Connection::open_with_flags(
+        get_db_path(),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+            | rusqlite::OpenFlags::SQLITE_OPEN_CREATE
+            | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    )?;
+
+    // Apply PRAGMA tuning
+    conn.pragma_update(None, "busy_timeout", 5000)?;
+    conn.pragma_update(None, "cache_size", "-2000")?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+
+    Ok(DB_CONNECTION.get_or_init(|| Mutex::new(conn)))
+}
+
+pub fn get_db_connection() -> Result<MutexGuard<'static, Connection>, rusqlite::Error> {
+    Ok(ensure_db_open()?.lock().unwrap())
 }
 
 pub fn get_readonly_connection() -> Result<Connection, rusqlite::Error> {
@@ -127,26 +134,7 @@ pub fn get_readonly_connection() -> Result<Connection, rusqlite::Error> {
 
 pub fn init_db() -> Result<(), crate::error::AppError> {
     if DB_CONNECTION.get().is_none() {
-        let db_path = get_db_path();
-
-        check_db_permissions(&db_path)?;
-
-        let conn = Connection::open_with_flags(
-            &db_path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
-                | rusqlite::OpenFlags::SQLITE_OPEN_CREATE
-                | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-        )?;
-
-        // Apply PRAGMA tuning
-        conn.pragma_update(None, "cache_size", "-2000")?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "temp_store", "MEMORY")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.pragma_update(None, "busy_timeout", 5000)?;
-
-        let _ = DB_CONNECTION.set(Mutex::new(conn));
+        check_db_permissions(&get_db_path())?;
     }
 
     let mut conn = get_db_connection()?;
@@ -671,6 +659,20 @@ pub fn init_db() -> Result<(), crate::error::AppError> {
              CREATE INDEX IF NOT EXISTS idx_local_files_linked_at ON Local_Files(linked_at);",
         )?;
         tx.execute("PRAGMA user_version = 19", ())?;
+        tx.commit()?;
+    }
+
+    // v20: titles removed from the Inbox are kept, marked with the time they
+    // were removed, so later scans don't list them again until restored.
+    if user_version < 20 {
+        let tx = conn.transaction()?;
+        let has_column: bool = tx
+            .prepare("SELECT 1 FROM pragma_table_info('Unmatched_Files') WHERE name = 'ignored_at'")?
+            .exists([])?;
+        if !has_column {
+            tx.execute("ALTER TABLE Unmatched_Files ADD COLUMN ignored_at INTEGER", ())?;
+        }
+        tx.execute("PRAGMA user_version = 20", ())?;
         tx.commit()?;
     }
 

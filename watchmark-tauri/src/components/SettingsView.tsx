@@ -50,6 +50,7 @@ export default function SettingsView({ setIsDirty, setSaveCallback }: SettingsVi
     binge_grouping_hours: 6,
     auto_resume: true,
     auto_scan_on_boot: false,
+    auto_scan_path: "",
     global_log_level: "info",
     module_logs: {},
     last_scanned_path: "",
@@ -311,6 +312,21 @@ export default function SettingsView({ setIsDirty, setSaveCallback }: SettingsVi
         logger.error("Scan Dialog Failed", e);
         toast.error("Error opening dialog: " + e);
       }
+    }
+  };
+
+  const browseAutoScanFolder = async () => {
+    try {
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: "Select Auto-Scan Folder",
+        defaultPath: settings.auto_scan_path || settings.last_scanned_path || undefined
+      });
+      if (typeof selected === 'string') updateSetting('auto_scan_path', selected);
+    } catch (e: any) {
+      logger.error("Auto-scan folder dialog failed", e);
+      toast.error("Error opening dialog: " + e);
     }
   };
 
@@ -814,7 +830,7 @@ export default function SettingsView({ setIsDirty, setSaveCallback }: SettingsVi
                     <div className="grid grid-cols-[250px_1fr] gap-6 items-start py-4 border-b border-white/5 last:border-0">
                         <div>
                             <h3 className="text-sm font-bold text-white">Auto-Scan on Boot</h3>
-                            <p className="text-xs text-gray-500 mt-1">Automatically scan known directories when WatchMark starts.</p>
+                            <p className="text-xs text-gray-500 mt-1">Scan the auto-scan folder for new files every time WatchMark starts.</p>
                         </div>
                         <div className="flex items-center h-full">
                             <label className="relative inline-flex items-center cursor-pointer">
@@ -827,6 +843,38 @@ export default function SettingsView({ setIsDirty, setSaveCallback }: SettingsVi
                                 <div className="w-11 h-6 bg-gray-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#FF6B00]"></div>
                             </label>
                         </div>
+                    </div>
+                </div>
+            )}
+
+            {activeTab === "Scanner" && settings.auto_scan_on_boot && (
+                <div className="grid grid-cols-[250px_1fr] gap-6 items-start py-4 border-t border-white/5 mt-6">
+                    <div>
+                        <h3 className="text-sm font-bold text-white">Auto-Scan Folder</h3>
+                        <p className="text-xs text-gray-500 mt-1">The folder to scan at startup, including its subfolders.</p>
+                    </div>
+                    <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                            <div
+                                className="flex-1 min-w-0 truncate bg-black/40 px-4 py-3 rounded-xl border border-white/10 text-white"
+                                title={settings.auto_scan_path || settings.last_scanned_path}
+                            >
+                                {settings.auto_scan_path || settings.last_scanned_path || <span className="text-gray-500">No folder chosen</span>}
+                            </div>
+                            <button
+                                onClick={browseAutoScanFolder}
+                                className="px-6 py-3 bg-white/10 hover:bg-white/20 text-white font-bold rounded-xl transition-colors"
+                            >
+                                Browse
+                            </button>
+                        </div>
+                        {!settings.auto_scan_path && (
+                            <p className="text-xs text-gray-500 mt-2">
+                                {settings.last_scanned_path
+                                    ? "Using the last folder you scanned. Choose one to always scan the same folder."
+                                    : "Nothing is scanned at startup until you choose a folder."}
+                            </p>
+                        )}
                     </div>
                 </div>
             )}

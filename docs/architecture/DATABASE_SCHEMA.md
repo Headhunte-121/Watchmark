@@ -6,7 +6,7 @@ WatchMark keeps all of its data in one SQLite file:
 %LOCALAPPDATA%\WatchMark\WatchMark\data\db\watchmark.db
 ```
 
-The schema is defined and migrated in `watchmark-tauri/src-tauri/src/db.rs`. This page describes schema version **19**.
+The schema is defined and migrated in `watchmark-tauri/src-tauri/src/db.rs`. This page describes schema version **20**.
 
 ## Connection settings
 
@@ -159,7 +159,7 @@ The schema version is stored in SQLite's `PRAGMA user_version`. On startup, `ini
 - Adding a column that already exists (for example after an interrupted upgrade) is tolerated; any other error aborts the migration.
 - Changes SQLite can't make with `ALTER TABLE`, such as adding a `UNIQUE` constraint, rebuild the table: create a new table, copy the rows, drop the old one, rename.
 
-Examples of what migrations have done over time: converting History timestamps from text to Unix time, adding `last_position` and resume support, moving user ratings to a nullable 0–10 scale, adding genres, networks and collections, and adding uniqueness constraints on file paths. Version 19 added `Local_Files.linked_at`, set by triggers whenever a file is linked or relinked, which powers the "Recently Matched" sort.
+Examples of what migrations have done over time: converting History timestamps from text to Unix time, adding `last_position` and resume support, moving user ratings to a nullable 0–10 scale, adding genres, networks and collections, and adding uniqueness constraints on file paths. Version 19 added `Local_Files.linked_at`, set by triggers whenever a file is linked or relinked, which powers the "Recently Matched" sort. Version 20 added `Unmatched_Files.ignored_at`, set when a title is removed from the Inbox so later scans keep it hidden.
 
 ## Backups and restore
 
